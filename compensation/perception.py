@@ -58,8 +58,9 @@ def _loss_uniform(f, j):
 # Held measurement noise. NOISE_HOLD = False (default): range/bearing noise is redrawn every control step. True: the
 # noise of agent j's broadcast in frame f, as received by agent i, is drawn once from a hash of (f, j, i, NOISE_SALT)
 # and held until j's next broadcast, as a receiver holding one sample per frame would. real and noise_only share the
-# draws (paired). The older broadcasts in the learned / cvls window keep the draw of their own frame (f0 - m); cv and
-# smith are not covered and are refused.
+# draws (paired). The older broadcasts in the learned / cvls window keep the draw of their own frame (f0 - m), and cv's
+# previous-frame observation keeps the draw of frame f0 - 1 (= the m = 1 block of that window). smith integrates
+# forward from real's m = 0 estimate, so it carries the held draw without one of its own. fresh has no noise.
 NOISE_HOLD = False
 NOISE_SALT = 0
 
@@ -314,6 +315,22 @@ def neighbour_abs_velocity(history: jnp.ndarray, k_now: int, dt_exec: float, N: 
     return v_rel + own_disp / T_frame
 
 
+def cv_prev_observation(history, k_then, T_frame_steps, N, key, f0=None):
+    """cv's previous-frame observation (N_j, N_i, 2): j relative to i, both at k_then[j] - T_frame_steps (one frame
+    before j's latest broadcast). f0=None: fresh noise from key (per-step draw). f0 given (NOISE_HOLD): the held draw
+    of frame f0 - 1, the same convention as the m = 1 block of the learned / cvls window. With P_LOSS > 0, f0 is j's
+    latest SCHEDULED frame, so (as in that window) frame f0 - 1 and the instant k_then - T_frame_steps can refer to
+    different broadcasts after a lost packet."""
+    k_prev = jnp.maximum(k_then - T_frame_steps, 0)          # (N_j,)
+    H_prev = history[k_prev]                                 # (N_j, N_i, 2)
+    j_pos_prev = H_prev[jnp.arange(N), jnp.arange(N)]
+    true_rel_prev = j_pos_prev[:, None, :] - H_prev           # (N_j, N_i, 2)
+    if f0 is not None:
+        return _held_rel_vec(true_rel_prev, f0 - 1, N)
+    key, k_prev_noise = jax.random.split(key)
+    return _noisy_rel_vec(jnp.zeros_like(true_rel_prev), true_rel_prev, k_prev_noise)
+
+
 def perceive(condition: str, history: jnp.ndarray, k_now: int, dt_exec: float, N: int,
              key: jax.Array, predictor_params: dict = None, field_params: dict = None) -> jnp.ndarray:
     """Returns x_hat: (N, N, 2), x_hat[i, j] = agent i's estimate of agent j's CURRENT position.
@@ -329,8 +346,9 @@ def perceive(condition: str, history: jnp.ndarray, k_now: int, dt_exec: float, N
     t_sim = k_now * dt_exec
     age = tdma_age(t_sim, N)                              # (N,) -- age of neighbour-slot j
     if NOISE_HOLD:
-        if condition not in ("real", "noise_only", "learned", "cvls"):
-            raise ValueError(f"NOISE_HOLD supports real / noise_only / learned / cvls only, not {condition!r}")
+        if condition not in ("real", "noise_only", "cv", "pred", "learned", "cvls", "smith"):
+            raise ValueError(f"NOISE_HOLD supports real / noise_only / cv / learned / cvls / smith only, "
+                             f"not {condition!r}")
         f0 = jnp.floor((t_sim - jnp.arange(N) * T_SLOT) / T_frame).astype(jnp.int32)   # j's latest broadcast frame
     if condition == "noise_only":                         # DIAGNOSTIC: perfect delay compensation,
         age = jnp.zeros_like(age)                         # sensor noise kept (same key use as real)
@@ -355,13 +373,7 @@ def perceive(condition: str, history: jnp.ndarray, k_now: int, dt_exec: float, N
         # independently-noisy historical observations (this broadcast's and the previous frame's),
         # then extrapolate by that neighbour's own age. No ground truth used beyond what 'real'
         # already uses.
-        k_prev = jnp.maximum(k_then - T_frame_steps, 0)          # (N_j,)
-        H_prev = history[k_prev]                                 # (N_j, N_i, 2)
-        j_pos_prev = H_prev[jnp.arange(N), jnp.arange(N)]
-        true_rel_prev = j_pos_prev[:, None, :] - H_prev           # (N_j, N_i, 2)
-
-        key, k_prev_noise = jax.random.split(key)
-        rel_prev = _noisy_rel_vec(jnp.zeros_like(true_rel_prev), true_rel_prev, k_prev_noise)
+        rel_prev = cv_prev_observation(history, k_then, T_frame_steps, N, key, f0 if NOISE_HOLD else None)
         rel_prev_ij = jnp.transpose(rel_prev, (1, 0, 2))          # (N_i, N_j, 2)
 
         vel_est_ij = (rel_now_ij - rel_prev_ij) / T_frame          # (N_i, N_j, 2)

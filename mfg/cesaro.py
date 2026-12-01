@@ -14,9 +14,13 @@ import time
 import functools
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from mfg.hjb import solve_hjb
 from mfg.fictitious_play import _rollout_density
+
+
+FP_MODES = ("damped", "fictitious")
 
 
 class CesaroDiagnostics(NamedTuple):
@@ -25,6 +29,15 @@ class CesaroDiagnostics(NamedTuple):
     residual_history: list               # last-iterate residual per iteration (unchanged metric)
     cesaro_residual_history: list        # the AVERAGE's own stability, from burn_in+1 onward
     cesaro_converged: bool                # last cesaro_residual_history entry < tol
+    tv_history: list                     # per iteration k: TV(t) between m_k and the density of BR(m_k), (n_steps+1,)
+
+
+@jax.jit
+def _tv_per_time(m_br, m, cell_area):
+    """Phase 0 fixed-point measure (analysis/fixed_point_check.py), per time step t:
+    TV(t) = 0.5 * sum_x |m_br(t) - m(t)| h^2 / mass(m(t)), the fraction of agents misplaced at t, in [0, 1]."""
+    mass = jnp.sum(m, axis=(1, 2)) * cell_area
+    return 0.5 * jnp.sum(jnp.abs(m_br - m), axis=(1, 2)) * cell_area / mass
 
 
 @jax.jit
@@ -42,16 +55,30 @@ def _cesaro_accumulate(m_sum,m,count):
     return m_sum_new, res
 
     
-def solve_equilibrium_cesaro(scenario, cost_params, grid, *, damping, max_iters, tol, burn_in):
-    """Same loop as mfg.fictitious_play.solve_equilibrium (damped mixing: m_next = (1-damping)*m +
-    damping*m_new_raw), but ALSO accumulates the Cesaro mean of m over [burn_in, max_iters) and
+def solve_equilibrium_cesaro(scenario, cost_params, grid, *, damping, max_iters, tol, burn_in, mode="damped"):
+    """mode="damped" (default): same loop as mfg.fictitious_play.solve_equilibrium (damped mixing: m_next =
+    (1-damping)*m + damping*m_new_raw), but ALSO accumulates the Cesaro mean of m over [burn_in, max_iters) and
     returns that average as m_star instead of the last iterate. If tol is reached on the last
     iterate before max_iters, the loop still continues to max_iters so the average has its full
-    window (the FP cost here is already paid; stopping early would truncate the average)."""
+    window (the FP cost here is already paid; stopping early would truncate the average).
+
+    mode="fictitious": fictitious play proper. Weight 1/(k+1) at iteration k = 1, 2, ..., so m_k is the arithmetic
+    mean of m_0 and the k best responses, and each best response is computed against that mean. Returns the last
+    m; damping and burn_in are ignored and no Cesaro mean is kept.
+
+    Both modes record TV(t) between m_k and the density induced by BR(m_k) at every iteration (tv_history)."""
+    if mode not in FP_MODES:
+        raise ValueError(f"fp mode {mode!r} not in {FP_MODES}")
+    fictitious = mode == "fictitious"
+    if fictitious:
+        print("[fp] mode=fictitious: weight 1/(k+1), best response against the running mean; "
+              f"damping={damping} and burn_in={burn_in} ignored, no Cesaro mean", flush=True)
     m0 = scenario.initial_density(grid)
     m = jnp.broadcast_to(m0, (grid.n_steps + 1, grid.nx, grid.nz))
+    cell_area = grid.step ** 2
 
     residuals = []
+    tv_history = []
     cesaro_residuals = []
     m_sum = None
     count = 0
@@ -71,7 +98,9 @@ def solve_equilibrium_cesaro(scenario, cost_params, grid, *, damping, max_iters,
         m_new_raw=_rollout_density(m0,policy,grid,cost_params.nu)
         if it<max_iters:
             policy=None
-        m_next=(1-damping) * m + damping * m_new_raw
+        tv_history.append(np.asarray(_tv_per_time(m_new_raw, m, cell_area)))
+        w = 1.0 / (it + 1) if fictitious else damping
+        m_next=(1-w) * m + w * m_new_raw
         del m_new_raw
         residual=float(_rel_change(m_next,m))
         residuals.append(residual)
@@ -92,7 +121,7 @@ def solve_equilibrium_cesaro(scenario, cost_params, grid, *, damping, max_iters,
              #                       (jnp.linalg.norm(cesaro_mean) + 1e-12))
             #    cesaro_residuals.append(cesaro_res)
            # cesaro_mean = new_cesaro_mean ///////// old method to space consuming
-        if it> burn_in:
+        if it> burn_in and not fictitious:
             count+= 1
             if m_sum is None:
                 m_sum= jnp.zeros_like(m) +m
@@ -105,14 +134,15 @@ def solve_equilibrium_cesaro(scenario, cost_params, grid, *, damping, max_iters,
             msg=f"[fp] it {it}/{max_iters} res={residual:.2e}"
             if cesaro_residuals:
                 msg += f" cesaro_res={cesaro_residuals[-1]:.2e}"
-            print(msg+f" {time.time()-t0:.0f}s", flush=True)
+            tv = tv_history[-1]
+            print(msg+f" {time.time()-t0:.0f}s tv_max={tv.max():.3e} tv_mean={tv.mean():.3e}", flush=True)
 
 
-    
+
     cesaro_mean=m_sum/count if count else None
     cesaro_converged = bool(len(cesaro_residuals) > 0 and cesaro_residuals[-1] < tol)
     diagnostics = CesaroDiagnostics(
         iters=it, converged=converged, residual_history=residuals,
-        cesaro_residual_history=cesaro_residuals, cesaro_converged=cesaro_converged,
+        cesaro_residual_history=cesaro_residuals, cesaro_converged=cesaro_converged, tv_history=tv_history,
     )
-    return cesaro_mean, policy, diagnostics
+    return (m if fictitious else cesaro_mean), policy, diagnostics

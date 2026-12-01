@@ -38,8 +38,10 @@ class MacroCost:
 
 
 def solve_macro(scenario, grid: Grid, cost: MacroCost, *, damping: float, max_iters: int,
-                tol: float, burn_in: int, terminal: str | None = None, nu: float = 0.0) -> dict:
-    """nu: viscosity of the planner's MFG (0 = first-order, the old solver). The agents get no noise from it."""
+                tol: float, burn_in: int, terminal: str | None = None, nu: float = 0.0,
+                mode: str = "damped") -> dict:
+    """nu: viscosity of the planner's MFG (0 = first-order, the old solver). The agents get no noise from it.
+    mode: FP scheme, "damped" (Cesaro mean of damped iterates, the default) or "fictitious" (mfg.cesaro)."""
     if nu < 0 or nu * grid.dt / grid.step ** 2 > 0.125:     # explicit diffusion stable to 1/4; keep 2x margin
         raise ValueError(f"nu={nu} outside [0, {0.125 * grid.step ** 2 / grid.dt:.3g}] for this grid")
     v_goal, v_obs = scenario.potentials(grid)
@@ -65,7 +67,8 @@ def solve_macro(scenario, grid: Grid, cost: MacroCost, *, damping: float, max_it
     #    "max_F_at_mstar": float(jnp.max(cost.total(m_star))),
     #    "nan": bool(jnp.any(jnp.isnan(m_star)) or jnp.any(jnp.isnan(policy))),
     #}
-    m_star, last_policy, diag = solve_equilibrium_cesaro(scenario,cp, grid, damping=damping, max_iters=max_iters, tol=tol, burn_in=burn_in)
+    m_star, last_policy, diag = solve_equilibrium_cesaro(scenario,cp, grid, damping=damping, max_iters=max_iters, tol=tol, burn_in=burn_in,
+                                                         mode=mode)
     del last_policy
     value, policy = solve_hjb(m_star,cp, grid)
     phi0=value[0]
@@ -78,6 +81,8 @@ def solve_macro(scenario, grid: Grid, cost: MacroCost, *, damping: float, max_it
         "dt": grid.dt, "step": grid.step,
         "residual_history": np.asarray(diag.residual_history),
         "cesaro_residual_history": np.asarray(diag.cesaro_residual_history),
+        "tv_history": np.stack(diag.tv_history),     # (iters, n_steps+1): TV(t) of m_k vs BR(m_k), per iteration
+        "fp_mode": mode,
         "converged_last_iterate": bool(diag.converged),
         "cesaro_converged": bool(diag.cesaro_converged),
         "iters": int(diag.iters), "solve_seconds": time.time() - t0,
@@ -100,4 +105,6 @@ def load_macro(path: str) -> dict:
     for k in ("converged_last_iterate", "cesaro_converged", "nan"):
         out[k] = bool(out[k])
     out["iters"] = int(out["iters"])
+    if "fp_mode" in out:                     # absent in caches solved before fp.mode existed (= damped)
+        out["fp_mode"] = str(out["fp_mode"])
     return out

@@ -1,6 +1,7 @@
 """Scenarios. A scenario owns the ONE arena used by both the offline MFG solve and the
-rollout): soft macro potentials (V_goal, V_obs), the initial density m0 and matching
-initial agent positions, the goal (point + r_goal), and the hard wall geometry used by the CBF.
+rollout: soft macro potentials (V_goal, V_obs), the initial density m0 and matching
+initial agent positions (a separated sample of m0 / m*(·, 0), not a uniform fill),
+the goal (point + r_goal), and the hard wall geometry used by the CBF.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import numpy as np
 
 from control.params import arena_for_N, gate_width_for_N, r_goal_for_N, D_STAR
 from env.base import Grid
+from env.initial import positions_matching_density
 
 WALL_HALF_THICKNESS = 0.05  # m, physical (hard) wall half-thickness seen by the CBF
 
@@ -182,7 +184,18 @@ class SingleGateA:
                * 0.25 * (1 + jnp.tanh((z - z0) / s)) * (1 + jnp.tanh((z1 - z) / s)))
         return ind * (self.N / (jnp.sum(ind) * grid.step ** 2))
 
-    def initial_positions(self, key: jax.Array) -> jnp.ndarray:
+    def initial_positions(self, key: jax.Array, density: jnp.ndarray | None = None) -> jnp.ndarray:
+        """With `density` (m*(·, 0)): N agents quantized onto that plan.
+
+        Without it: the jittered hex lattice filling the start box. `start_spacing` only changes
+        the box, so this lattice keeps spacing s. The rollout passes m*(·, 0) and does not use
+        the lattice.
+        """
+        if density is None:
+            return self._hex_initial_positions(key)
+        return positions_matching_density(key, density, self.domain(), self.N)
+
+    def _hex_initial_positions(self, key: jax.Array) -> jnp.ndarray:
         """N agents on a jittered hexagonal lattice filling the start box (min spacing well above
         D_COLLISION, so the CBF safe set holds at t=0). Explicit PRNG key."""
         x0, x1, z0, z1 = self.start_box

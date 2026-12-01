@@ -1,7 +1,7 @@
 # T04 step 1 diagnostic: FP scheme x viscosity x layout, N = 50 then N = 100 (16 MFG solves).
-# fp.mode: damped = Cesaro mean of damped iterates (current solver); fictitious = weight 1/(k+1), best response
-# against the running mean. The measure is the solve's tv_history (TV(t) of m_k vs BR(m_k) per iteration, saved in
-# the cache npz). sim.sweep has no solve-only mode, so every cell also runs one noise_only rollout (seed 0) to
+# fp.mode: damped = Cesaro mean of damped iterates (current solver); fictitious = weight 1/k, mean of the k best
+# responses (m_0 only seeds the first best response). The measures are the solve's tv_history (TV(t) of m_k vs BR(m_k)
+# per iteration) and tv_final (TV(t) of the returned m_star vs the density of HJB(m_star)), both saved in the cache npz. sim.sweep has no solve-only mode, so every cell also runs one noise_only rollout (seed 0) to
 # trigger the solve; that rollout is not part of the diagnostic.
 # Run with a fresh MUSC_CACHE per commit so no solve is taken from an older cache (the cache key has no code version).
 # max_iters as in base.yaml (800); not raised for fictitious.

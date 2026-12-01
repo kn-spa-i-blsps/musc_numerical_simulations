@@ -18,7 +18,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from env.base import Grid, grid_gradient
-from mfg.cesaro import solve_equilibrium_cesaro
+from mfg.cesaro import _tv_per_time, solve_equilibrium_cesaro
+from mfg.fictitious_play import _rollout_density
 from mfg.hjb import CostParams, solve_hjb
 
 
@@ -41,7 +42,9 @@ def solve_macro(scenario, grid: Grid, cost: MacroCost, *, damping: float, max_it
                 tol: float, burn_in: int, terminal: str | None = None, nu: float = 0.0,
                 mode: str = "damped") -> dict:
     """nu: viscosity of the planner's MFG (0 = first-order, the old solver). The agents get no noise from it.
-    mode: FP scheme, "damped" (Cesaro mean of damped iterates, the default) or "fictitious" (mfg.cesaro)."""
+    mode: FP scheme, "damped" (Cesaro mean of damped iterates, the default) or "fictitious" (mfg.cesaro).
+    tv_final: TV(t) between the returned m_star and the density of the crowd best-responding to it (one extra
+    density rollout under the final policy), the same measure for both modes."""
     if nu < 0 or nu * grid.dt / grid.step ** 2 > 0.125:     # explicit diffusion stable to 1/4; keep 2x margin
         raise ValueError(f"nu={nu} outside [0, {0.125 * grid.step ** 2 / grid.dt:.3g}] for this grid")
     v_goal, v_obs = scenario.potentials(grid)
@@ -75,6 +78,10 @@ def solve_macro(scenario, grid: Grid, cost: MacroCost, *, damping: float, max_it
     del value
     max_F=float(jax.jit(lambda m: jnp.max(cost.total(m)))(m_star))
     has_nan = bool(jax.jit(lambda m, p: jnp.isnan(m).any() | jnp.isnan(p).any())(m_star, policy))
+    m_br = _rollout_density(scenario.initial_density(grid), policy, grid, float(nu))   # crowd best-responding to m*
+    tv_final = np.asarray(_tv_per_time(m_br, m_star, grid.step ** 2))                  # same measure as tv_history
+    del m_br
+    print(f"[fp] final tv_max={tv_final.max():.3e} tv_mean={tv_final.mean():.3e}", flush=True)
     m_star_grad = jax.vmap(lambda f: grid_gradient(f, grid.step))(m_star)
     return {
         "phi0": phi0, "phi_grad": policy, "m_star": m_star, "m_star_grad": m_star_grad,
@@ -82,6 +89,7 @@ def solve_macro(scenario, grid: Grid, cost: MacroCost, *, damping: float, max_it
         "residual_history": np.asarray(diag.residual_history),
         "cesaro_residual_history": np.asarray(diag.cesaro_residual_history),
         "tv_history": np.stack(diag.tv_history),     # (iters, n_steps+1): TV(t) of m_k vs BR(m_k), per iteration
+        "tv_final": tv_final,                        # (n_steps+1,): TV(t) of the returned m_star vs BR(m_star)
         "fp_mode": mode,
         "converged_last_iterate": bool(diag.converged),
         "cesaro_converged": bool(diag.cesaro_converged),

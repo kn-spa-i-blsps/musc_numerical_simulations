@@ -62,16 +62,19 @@ def solve_equilibrium_cesaro(scenario, cost_params, grid, *, damping, max_iters,
     iterate before max_iters, the loop still continues to max_iters so the average has its full
     window (the FP cost here is already paid; stopping early would truncate the average).
 
-    mode="fictitious": fictitious play proper. Weight 1/(k+1) at iteration k = 1, 2, ..., so m_k is the arithmetic
-    mean of m_0 and the k best responses, and each best response is computed against that mean. Returns the last
-    m; damping and burn_in are ignored and no Cesaro mean is kept.
+    mode="fictitious": fictitious play proper. Weight 1/k at iteration k = 1, 2, ..., so m_k is the arithmetic
+    mean of the k best responses BR_1, ..., BR_k, and each best response is computed against the mean of the
+    previous ones; m_0 only seeds the first best response (m_1 = BR(m_0)). Returns the last m; damping and burn_in
+    are ignored and no Cesaro mean is kept.
 
-    Both modes record TV(t) between m_k and the density induced by BR(m_k) at every iteration (tv_history)."""
+    Both modes record TV(t) between the density the best response is computed against and the density induced by
+    that best response, at every iteration (tv_history). The first entry (iteration 1) is TV between m_0 and BR(m_0):
+    a starting entry, not a state of the mean."""
     if mode not in FP_MODES:
         raise ValueError(f"fp mode {mode!r} not in {FP_MODES}")
     fictitious = mode == "fictitious"
     if fictitious:
-        print("[fp] mode=fictitious: weight 1/(k+1), best response against the running mean; "
+        print("[fp] mode=fictitious: weight 1/k, mean of the k best responses (m_0 only seeds the first one); "
               f"damping={damping} and burn_in={burn_in} ignored, no Cesaro mean", flush=True)
     m0 = scenario.initial_density(grid)
     m = jnp.broadcast_to(m0, (grid.n_steps + 1, grid.nx, grid.nz))
@@ -99,7 +102,7 @@ def solve_equilibrium_cesaro(scenario, cost_params, grid, *, damping, max_iters,
         if it<max_iters:
             policy=None
         tv_history.append(np.asarray(_tv_per_time(m_new_raw, m, cell_area)))
-        w = 1.0 / (it + 1) if fictitious else damping
+        w = 1.0 / it if fictitious else damping
         m_next=(1-w) * m + w * m_new_raw
         del m_new_raw
         residual=float(_rel_change(m_next,m))

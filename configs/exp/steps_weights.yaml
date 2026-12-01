@@ -1,0 +1,7 @@
+#applying a wieght to steps (no viscosity) [damping_rate]
+name: steps_weights
+geometry: single_gate
+seeds: [0]
+blocks:
+#-{N: [50], arm: [real], fp.nu:[0.0], fp.damping:[0.1], fp.damping_rate: [0.99,0.995], fp.damping_min=[0.005]} #fp.damping_min stops it from shrinking to 0
+- {N: [50], arm:[real], fp.nu: [0.0], fp.damping:[0.1], fp.damping_rate: [0.99,0.995], fp.damping_min: [0.005]}

@@ -42,7 +42,8 @@ def _cesaro_accumulate(m_sum,m,count):
     return m_sum_new, res
 
     
-def solve_equilibrium_cesaro(scenario, cost_params, grid, *, damping, max_iters, tol, burn_in):
+#def solve_equilibrium_cesaro(scenario, cost_params, grid, *, damping, max_iters, tol, burn_in):#damping_rate=1.0,damping_min=0.0):
+def solve_equilibrium_cesaro(scenario, cost_params, grid, *, damping, max_iters, tol, burn_in, damping_rate=1.0,damping_min=None):
     """Same loop as mfg.fictitious_play.solve_equilibrium (damped mixing: m_next = (1-damping)*m +
     damping*m_new_raw), but ALSO accumulates the Cesaro mean of m over [burn_in, max_iters) and
     returns that average as m_star instead of the last iterate. If tol is reached on the last
@@ -50,7 +51,9 @@ def solve_equilibrium_cesaro(scenario, cost_params, grid, *, damping, max_iters,
     window (the FP cost here is already paid; stopping early would truncate the average)."""
     m0 = scenario.initial_density(grid)
     m = jnp.broadcast_to(m0, (grid.n_steps + 1, grid.nx, grid.nz))
-
+    w=damping
+    if damping_min is None:
+        damping_min = damping
     residuals = []
     cesaro_residuals = []
     m_sum = None
@@ -71,7 +74,8 @@ def solve_equilibrium_cesaro(scenario, cost_params, grid, *, damping, max_iters,
         m_new_raw=_rollout_density(m0,policy,grid,cost_params.nu)
         if it<max_iters:
             policy=None
-        m_next=(1-damping) * m + damping * m_new_raw
+        #m_next=(1-damping) * m + damping * m_new_raw #remove for applying damping_rate
+        m_next=(1-w)*m+w*m_new_raw
         del m_new_raw
         residual=float(_rel_change(m_next,m))
         residuals.append(residual)
@@ -102,10 +106,12 @@ def solve_equilibrium_cesaro(scenario, cost_params, grid, *, damping, max_iters,
 
 
         if it%50 == 0 or it==max_iters:
-            msg=f"[fp] it {it}/{max_iters} res={residual:.2e}"
+            #msg=f"[fp] it {it}/{max_iters} res={residual:.2e}"#remove for applying damping
+            msg=f"[fp] it {it}/{max_iters} w={w:.3g} res={residual:.2e} br_gap={residual/w:.2e}"
             if cesaro_residuals:
                 msg += f" cesaro_res={cesaro_residuals[-1]:.2e}"
             print(msg+f" {time.time()-t0:.0f}s", flush=True)
+        w=min(1.0,max(damping_min, damping_rate*w))
 
 
     

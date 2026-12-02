@@ -38,7 +38,8 @@ class MacroCost:
 
 
 def solve_macro(scenario, grid: Grid, cost: MacroCost, *, damping: float, max_iters: int,
-                tol: float, burn_in: int, terminal: str | None = None, nu: float = 0.0) -> dict:
+                tol: float, burn_in: int, terminal: str | None = None, nu: float = 0.0,
+                damping_rate: float = 1.0, damping_min: float | None = None) -> dict:
     """nu: viscosity of the planner's MFG (0 = first-order, the old solver). The agents get no noise from it."""
     if nu < 0 or nu * grid.dt / grid.step ** 2 > 0.125:     # explicit diffusion stable to 1/4; keep 2x margin
         raise ValueError(f"nu={nu} outside [0, {0.125 * grid.step ** 2 / grid.dt:.3g}] for this grid")
@@ -65,7 +66,8 @@ def solve_macro(scenario, grid: Grid, cost: MacroCost, *, damping: float, max_it
     #    "max_F_at_mstar": float(jnp.max(cost.total(m_star))),
     #    "nan": bool(jnp.any(jnp.isnan(m_star)) or jnp.any(jnp.isnan(policy))),
     #}
-    m_star, last_policy, diag = solve_equilibrium_cesaro(scenario,cp, grid, damping=damping, max_iters=max_iters, tol=tol, burn_in=burn_in)
+    #m_star, last_policy, diag = solve_equilibrium_cesaro(scenario,cp, grid, damping=damping, max_iters=max_iters, tol=tol, burn_in=burn_in)
+    m_star, last_policy, diag = solve_equilibrium_cesaro(scenario,cp, grid, damping = damping, max_iters = max_iters, tol = tol, burn_in = burn_in, damping_rate = damping_rate, damping_min = damping_min)
     del last_policy
     value, policy = solve_hjb(m_star,cp, grid)
     phi0=value[0]

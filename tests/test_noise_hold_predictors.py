@@ -1,8 +1,8 @@
 """Held measurement noise (noise_hold) for cv and smith.
 
-- noise_hold off: real / noise_only / cv / cvls positions are bit-identical to the reference generated from
+- noise_hold off: real / noise_only / cv / cvls positions match the reference generated on beast from
   origin/development 8e6c274 (tests/data/noise_hold_off_ref.npz, written by running run_arms() from this file
-  against a worktree of that commit).
+  against a worktree of that commit): within tolerance by default, bit-identical under `pytest -m bitwise`.
 - noise_hold on: cv and smith run, positions finite.
 - noise_hold on: cv's previous-frame observation of j, just after j broadcasts, has the same held draw that real's
   current observation of j had just before that broadcast (same frame).
@@ -23,6 +23,7 @@ from env.base import Grid
 from env.rollout import make_rollout
 from env.scenarios import SingleGateA
 from mfg.equilibrium import MacroCost, solve_macro
+from tests.refcheck import POSITIONS, assert_matches_reference
 
 REF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "noise_hold_off_ref.npz")
 N, DT, N_STEPS = 25, 0.01, 40          # T_frame = 125 ms -> 3 frames
@@ -60,11 +61,20 @@ def run_arms(arms, noise_hold, seed=0):
         pc.NOISE_HOLD, pc.NOISE_SALT = old
 
 
-def test_noise_hold_off_bit_identical_to_reference():
+def _check_noise_hold_off(bitwise):
     ref = np.load(REF)
     got = run_arms(OFF_ARMS, False)
     for arm in OFF_ARMS:
-        assert np.array_equal(got[arm], ref[arm]), arm
+        assert_matches_reference(got[arm], ref[arm], POSITIONS, bitwise, arm)
+
+
+def test_noise_hold_off_matches_reference():
+    _check_noise_hold_off(bitwise=False)
+
+
+@pytest.mark.bitwise
+def test_noise_hold_off_bit_identical_to_reference():
+    _check_noise_hold_off(bitwise=True)
 
 
 @pytest.mark.parametrize("arm", ["cv", "smith"])

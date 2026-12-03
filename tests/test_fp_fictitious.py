@@ -1,8 +1,9 @@
 """fp.mode: "damped" (default, unchanged) and "fictitious" (weight 1/k, mean of the k best responses; m_0 only
 seeds the first best response). tv_final: TV of the returned m_star against the crowd best-responding to it.
 
-The damped reference (tests/data/fp_damped_ref.npz) was written by running small_solve() from this file against a
-worktree of origin/development 8e6c274.
+The damped reference (tests/data/fp_damped_ref.npz) was written on beast by running small_solve() from this file
+against a worktree of origin/development 8e6c274. Compared within tolerance by default, bit for bit under
+`pytest -m bitwise`.
 """
 import os
 
@@ -17,6 +18,7 @@ jax.config.update("jax_default_matmul_precision", "highest")
 from env.base import Grid
 from env.scenarios import SingleGateA
 from mfg.equilibrium import MacroCost, solve_macro
+from tests.refcheck import FIELDS, assert_matches_reference
 
 REF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "fp_damped_ref.npz")
 REF_KEYS = ("m_star", "phi_grad", "residual_history", "cesaro_residual_history")
@@ -42,13 +44,23 @@ def reference_arrays():
     return out
 
 
-@pytest.mark.parametrize("kw", [{}, {"mode": "damped"}])
-def test_damped_default_bit_identical_to_reference(kw):
+def _check_damped(kw, bitwise):
     ref = np.load(REF)
     for nu in NUS:
         sol = small_solve(nu, **kw)
         for k in REF_KEYS:
-            assert np.array_equal(np.asarray(sol[k]), ref[f"{k}_nu{nu}"]), (k, nu)
+            assert_matches_reference(sol[k], ref[f"{k}_nu{nu}"], FIELDS, bitwise, f"{k} nu={nu}")
+
+
+@pytest.mark.parametrize("kw", [{}, {"mode": "damped"}])
+def test_damped_default_matches_reference(kw):
+    _check_damped(kw, bitwise=False)
+
+
+@pytest.mark.bitwise
+@pytest.mark.parametrize("kw", [{}, {"mode": "damped"}])
+def test_damped_default_bit_identical_to_reference(kw):
+    _check_damped(kw, bitwise=True)
 
 
 @pytest.mark.parametrize("nu", NUS)

@@ -42,6 +42,15 @@ Guards (both flags are recorded in the run's provenance):
 
 CPU smoke run: `JAX_PLATFORMS=cpu python -m sim.sweep configs/exp/smoke_cpu.yaml` (N = 25, 40 steps).
 
+## Bit-identity checks
+The reference files in `tests/data/` were generated on beast. Plain `pytest`, which is what CI and laptops run,
+compares against them with a tolerance: positions within 1e-4 m, MFG fields and residuals with rtol 1e-5. That
+absorbs float rounding on other CPUs. The exact comparison is marked `bitwise` and skipped by default. Before
+merging a change to `env/`, `control/`, `compensation/` or `mfg/`, run it on beast and paste the result into the PR:
+```bash
+JAX_PLATFORMS=cpu ~/musc_venv/bin/python -m pytest -q -m bitwise
+```
+
 ## Results written per seed
 `results/<experiment>/<cell>/`: `config.yaml` (resolved config), `provenance.json`, `traj_seed*.npz` (full rollout
 log incl. true positions every step — the raw archive) and `metrics_seed*.json`:

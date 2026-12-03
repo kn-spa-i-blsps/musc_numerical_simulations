@@ -26,9 +26,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #   env/scenarios.py        geometry, potentials, initial density
 #   control/params.py       arena / gate / r_goal / horizon as functions of N
 #   control/constants.py    the constants control/params.py re-exports (D_STAR, V_MAX, ...)
-#   sim/setup.py            config -> scenario / grid / solver arguments, cache read and write
+# sim/setup.py is deliberately left out: the config values it passes to the solve are in the cache key, and
+# editing the cache plumbing there should not invalidate existing solves.
 MFG_CODE_GLOBS = ("mfg/*.py",)
-MFG_CODE_FILES = ("env/base.py", "env/scenarios.py", "control/params.py", "control/constants.py", "sim/setup.py")
+MFG_CODE_FILES = ("env/base.py", "env/scenarios.py", "control/params.py", "control/constants.py")
 
 ENV_INVOCATION = "MUSC_INVOCATION"      # sim.sweep passes the user's command line to its per-cell subprocesses
 

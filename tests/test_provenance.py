@@ -108,8 +108,9 @@ def test_cache_code_hash_check(tmp_path):
 def test_mfg_code_files_cover_the_solver():
     files = prov.mfg_code_files()
     for f in ("mfg/equilibrium.py", "mfg/cesaro.py", "mfg/hjb.py", "mfg/fictitious_play.py", "mfg/transport.py",
-              "env/base.py", "env/scenarios.py", "control/params.py", "control/constants.py", "sim/setup.py"):
+              "env/base.py", "env/scenarios.py", "control/params.py", "control/constants.py"):
         assert f in files
+    assert "sim/setup.py" not in files               # cache plumbing; its config inputs are in the cache key
     assert len(prov.mfg_code_hash()) == 64
 
 

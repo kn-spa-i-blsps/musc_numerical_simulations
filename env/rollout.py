@@ -225,6 +225,13 @@ def vclosing_stats(logs):
             "v_closing_hist_bin_mps": VCLOSE_BIN}
 
 
+def t_first_fraction(frac, t, q):
+    """First time at which the fraction of agents inside r_goal (frac, per logged instant) is >= q; None if never.
+    t_first_90pct (q = 0.9) and t_first_10pct (q = 0.1) both come from here."""
+    hit = frac >= q
+    return float(t[np.argmax(hit)]) if hit.any() else None
+
+
 def summarize(logs, scenario, dt_exec, c_w=1.0):
     """Per-run metrics from TRUE positions. All numpy."""
     pos = np.asarray(logs["pos"])                                     # (T,N,2), state at step start
@@ -246,7 +253,8 @@ def summarize(logs, scenario, dt_exec, c_w=1.0):
         "qp_nan_fallbacks": int((np.asarray(logs["qp_iters"]) < 0).sum()),
         "completeness_final": float(frac[-1]),
         "arrived_frac_max": float(frac.max()),
-        "t_first_90pct": float(t[np.argmax(frac >= 0.9)]) if (frac >= 0.9).any() else None,
+        "t_first_90pct": t_first_fraction(frac, t, 0.9),
+        "t_first_10pct": t_first_fraction(frac, t, 0.1),   # with t90 gives Q = 0.8 N / (t90 - t10) (DEC-19)
         "makespan_s": float(t[first].max()) if ever.all() else None,
         "mean_time_to_goal_s": float(t[first[ever]].mean()) if ever.any() else None,
         "frac_ever_arrived": float(ever.mean()),

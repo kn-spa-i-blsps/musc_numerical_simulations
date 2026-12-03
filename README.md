@@ -47,12 +47,35 @@ fits are computed.
 An experiment file = geometry + seeds + blocks (Cartesian products of config keys); see `sim/config.py`.
 MFG solves are cached in `results/cache` (set `MUSC_CACHE` to move it).
 
+Guards (both flags are recorded in the run's provenance):
+- A sweep refuses to start if tracked files have uncommitted changes; `--allow-dirty` overrides.
+- Each cache stores a hash of the solver code (`mfg_code_hash` in `<cache>.npz.json`, files listed in
+  `sim/provenance.py`). A cache solved with different code is refused; `--allow-stale-cache` overrides. Caches from
+  before the hash existed load with a warning.
+- If a cell already has a `config.yaml` that differs from the new one, the cell is refused and the difference is
+  printed. Use a new experiment name instead of rerunning into the same directory.
+
+CPU smoke run: `JAX_PLATFORMS=cpu python -m sim.sweep configs/exp/smoke_cpu.yaml` (N = 25, 40 steps).
+
+## Bit-identity checks
+The reference files in `tests/data/` were generated on beast. Plain `pytest`, which is what CI and laptops run,
+compares against them with a tolerance: positions within 1e-4 m, MFG fields and residuals with rtol 1e-5. That
+absorbs float rounding on other CPUs. The exact comparison is marked `bitwise` and skipped by default. Before
+merging a change to `env/`, `control/`, `compensation/` or `mfg/`, run it on beast and paste the result into the PR:
+```bash
+JAX_PLATFORMS=cpu ~/musc_venv/bin/python -m pytest -q -m bitwise
+```
+
 ## Results written per seed
-`results/<experiment>/<cell>/`: `config.yaml` (resolved config), `traj_seed*.npz` (full rollout log incl. true
-positions every step — the raw archive) and `metrics_seed*.json`:
+`results/<experiment>/<cell>/`: `config.yaml` (resolved config), `provenance.json`, `traj_seed*.npz` (full rollout
+log incl. true positions every step — the raw archive) and `metrics_seed*.json`:
 - `ever_collided` — fraction of agents ever closer than 0.30 m to another (whole run)
 - `safe_settled_{3,5,10}s_b{0.00,0.30}` / `completeness_settled_…` — inside goal radius + band for ≥ 90 % of the
   last W s (and never collided); headline: 5 s, 0.30 m band
 - `safe_T`, `completeness_T` — at the final instant only (over-counts last-second arrivals)
 - `t_first_10pct`, `t_first_90pct` — first time at which 10 % / 90 % of the agents are inside the goal radius
-- in-run CBF / separation statistics and provenance (precision, t_slot, noise, cache key)
+- in-run CBF / separation statistics, precision, t_slot, noise, cache key
+- `provenance`: commit, dirty flag, branch, host, GPU, Python / jax / jaxlib / jaxopt / numpy versions, CUDA version,
+  MFG cache file, sha256 of the `m_star` used, solver-code hash (current and stored with the cache),
+  `allow_dirty`, `allow_stale_cache`, command line. The same block is in the cell's `provenance.json`; a later
+  invocation with a different block writes `provenance_2.json`, … instead of overwriting.

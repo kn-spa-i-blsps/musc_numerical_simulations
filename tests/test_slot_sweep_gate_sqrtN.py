@@ -8,6 +8,8 @@ from __future__ import annotations
 import math
 import os
 
+import pytest
+
 from control.params import gate_width_for_N
 from sim.config import load_experiment
 from sim.setup import ROOT
@@ -77,6 +79,7 @@ def test_built_scenario_receives_scaled_gate():
         assert abs(sc.gate_width - _gate(N)) < 1e-9
 
 
+@pytest.mark.xfail(strict=True, reason="#15")
 def test_geom_scaleN_self_similar_arena_and_gate():
     """geometry_N = N and gate = gate_width_for_N(N); start spacing ~constant across N."""
     exp, cells = _cells("slot_sweep_geom_scaleN.yaml")

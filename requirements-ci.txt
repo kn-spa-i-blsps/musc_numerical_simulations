@@ -1,0 +1,9 @@
+# Versions for CI (.github/workflows/tests.yml). The reference files in tests/data/ are compared bit for bit and
+# were generated on beast, so jax / jaxlib / jaxopt match beast's ~/musc_venv (Python 3.12).
+# numpy, pyyaml and pytest are the versions of a local Python 3.12 venv, not confirmed against beast yet.
+jax==0.12.0.1
+jaxlib==0.12.0.1
+jaxopt==0.8.5
+numpy==2.5.5
+pyyaml==6.0.4
+pytest==9.2.0

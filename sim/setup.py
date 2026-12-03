@@ -4,10 +4,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import warnings
 
 from control.params import horizon_for_N, horizon_for_path
 from env.scenarios import LayoutA, SingleGateA
 from mfg.equilibrium import MacroCost, load_macro, save_macro, solve_macro
+from sim.provenance import mfg_code_files, mfg_code_hash
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE_DIR = os.environ.get("MUSC_CACHE", os.path.join(ROOT, "results", "cache"))
@@ -38,8 +40,41 @@ def horizon_for(cfg, sc):
     return horizon_for_N(sc.N)
 
 
-def get_macro(cfg, sc, grid, cache_dir=CACHE_DIR):
-    """Offline MFG equilibrium (Phi, m*), cached on disk under a hash of everything it depends on."""
+class StaleCacheError(RuntimeError):
+    pass
+
+
+def read_cache_code_hash(path):
+    """mfg_code_hash stored next to an MFG cache, or None (caches written before it was recorded)."""
+    try:
+        with open(path + ".json") as f:
+            return json.load(f).get("mfg_code_hash")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def check_cache_code(path, current, allow_stale_cache):
+    """Solver code of a cached solve vs the current code. Mismatch -> StaleCacheError unless allow_stale_cache;
+    no stored hash -> warning only, so caches from before the hash existed stay usable."""
+    stored = read_cache_code_hash(path)
+    name = os.path.basename(path)
+    if stored is None:
+        warnings.warn(f"MFG cache {name} has no stored solver-code hash (written before it was recorded); "
+                      f"using it, but it cannot be checked against the current solver code.", stacklevel=3)
+    elif stored != current and not allow_stale_cache:
+        raise StaleCacheError(
+            f"MFG cache {name} was solved with different solver code (stored mfg_code_hash {stored[:12]}, current "
+            f"{current[:12]}). Hashed files: {', '.join(mfg_code_files())}. Re-solve it (move the cache file away) "
+            f"or pass --allow-stale-cache to use it anyway (recorded in provenance).")
+    return stored
+
+
+def get_macro(cfg, sc, grid, cache_dir=None, allow_stale_cache=False, info=None):
+    """Offline MFG equilibrium (Phi, m*), cached on disk under a hash of everything it depends on in the config.
+    The cache key does not include the solver code (changing it would orphan every existing solve); instead the
+    code hash is stored in <cache>.npz.json and checked on load (check_cache_code). info: optional dict that
+    receives mfg_code_hash (current) and mfg_cache_code_hash (stored with the cache, None if absent)."""
+    cache_dir = CACHE_DIR if cache_dir is None else cache_dir
     mc = cfg["macro_cost"]
     cost = MacroCost(mc["c_w"], mc["w_bar"], mc["m_bar"], mc["f_cap"])
     fp = cfg["fp"]
@@ -49,10 +84,16 @@ def get_macro(cfg, sc, grid, cache_dir=CACHE_DIR):
     terminal = mc.get("terminal")
     if terminal is not None:
         tag["terminal"] = terminal
-    tag = json.dumps(tag, sort_keys=True)
-    key = f"macro_N{sc.N}_cw{mc['c_w']:g}_{hashlib.sha1(tag.encode()).hexdigest()[:10]}"
+    tag_json = json.dumps(tag, sort_keys=True)
+    key = f"macro_N{sc.N}_cw{mc['c_w']:g}_{hashlib.sha1(tag_json.encode()).hexdigest()[:10]}"
     path = os.path.join(cache_dir, key + ".npz")
+    code_hash = mfg_code_hash()
+    if info is not None:
+        info["mfg_code_hash"] = code_hash
     if os.path.exists(path):
+        stored = check_cache_code(path, code_hash, allow_stale_cache)
+        if info is not None:
+            info["mfg_cache_code_hash"] = stored
         return load_macro(path), cost, path
     os.makedirs(cache_dir, exist_ok=True)
     print(f"[macro] solving {key} ...", flush=True)
@@ -61,5 +102,7 @@ def get_macro(cfg, sc, grid, cache_dir=CACHE_DIR):
                       mode=fp.get("mode", "damped"))
     save_macro(path, sol)
     with open(path + ".json", "w") as f:
-        f.write(tag)
+        json.dump({**json.loads(tag_json), "mfg_code_hash": code_hash}, f, sort_keys=True)
+    if info is not None:
+        info["mfg_cache_code_hash"] = code_hash
     return sol, cost, path

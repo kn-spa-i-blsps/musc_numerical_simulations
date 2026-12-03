@@ -1,0 +1,25 @@
+# OPEN-07 (b), game ablation: does the MFG fixed point add anything over a single HJB solve? Only the source of the
+# routing field (and of m*) changes; the online density correction (macro_cost.c_w / w_bar, c_dens) and the CBF
+# are the same in every cell. If (iii) is not better than (i) and (ii), the "game" part of the method is not what
+# makes it work, and the thesis has to say so.
+#   field_nocong  (i)   single HJB without congestion: fp.hjb_c_w = fp.hjb_w_bar = 0 zero the density-dependent
+#                       cost of the OFFLINE solve only (the controller keeps macro_cost.c_w / w_bar; zeroing
+#                       macro_cost itself would also switch the online correction off). The policy then does not
+#                       depend on any density; m* = density of the crowd following it.
+#   field_m0      (ii)  single HJB against the initial density m0 held over the whole horizon (fp.hjb_density: m0);
+#                       m* = density of the crowd following that field (not m0).
+#   field_mfg     (iii) MFG fixed point, fp.mode from base.yaml.
+# Layout: single_gate only for now. two_gates joins after the wall fix (#3), three_gates_asym after Mikolaj's PR.
+# fp.nu is whatever base.yaml holds, i.e. the decision after the T04 diagnostic; do not set another value here.
+# Not run yet: runs go to beast.
+name: t04_game_ablation
+geometry: single_gate
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+set:
+  noise_hold: true
+variants:
+  field_nocong: {fp.mode: single_hjb, fp.hjb_c_w: 0.0, fp.hjb_w_bar: 0.0}
+  field_m0: {fp.mode: single_hjb, fp.hjb_density: m0}
+  field_mfg: {}
+blocks:
+  - {N: [50, 100], arm: [noise_only], variant: [field_nocong, field_m0, field_mfg]}

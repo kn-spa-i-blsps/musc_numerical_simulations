@@ -73,7 +73,12 @@ def get_macro(cfg, sc, grid, cache_dir=None, allow_stale_cache=False, info=None)
     """Offline MFG equilibrium (Phi, m*), cached on disk under a hash of everything it depends on in the config.
     The cache key does not include the solver code (changing it would orphan every existing solve); instead the
     code hash is stored in <cache>.npz.json and checked on load (check_cache_code). info: optional dict that
-    receives mfg_code_hash (current) and mfg_cache_code_hash (stored with the cache, None if absent)."""
+    receives mfg_code_hash (current) and mfg_cache_code_hash (stored with the cache, None if absent).
+
+    fp.hjb_c_w / fp.hjb_w_bar (optional): congestion weights of the OFFLINE solve only, in place of macro_cost.c_w /
+    w_bar. The returned cost (which the controller's online density correction uses) keeps macro_cost, so e.g. the
+    no-congestion routing field of the game ablation (fp.hjb_c_w = fp.hjb_w_bar = 0) leaves the online correction
+    unchanged. They sit in fp, so they enter the cache key only when set."""
     cache_dir = CACHE_DIR if cache_dir is None else cache_dir
     mc = cfg["macro_cost"]
     cost = MacroCost(mc["c_w"], mc["w_bar"], mc["m_bar"], mc["f_cap"])
@@ -97,9 +102,10 @@ def get_macro(cfg, sc, grid, cache_dir=None, allow_stale_cache=False, info=None)
         return load_macro(path), cost, path
     os.makedirs(cache_dir, exist_ok=True)
     print(f"[macro] solving {key} ...", flush=True)
-    sol = solve_macro(sc, grid, cost, damping=fp["damping"], max_iters=fp["max_iters"],
+    solve_cost = MacroCost(fp.get("hjb_c_w", mc["c_w"]), fp.get("hjb_w_bar", mc["w_bar"]), mc["m_bar"], mc["f_cap"])
+    sol = solve_macro(sc, grid, solve_cost, damping=fp["damping"], max_iters=fp["max_iters"],
                       tol=fp["tol"], burn_in=fp["burn_in"], terminal=terminal, nu=fp.get("nu", 0.0),
-                      mode=fp.get("mode", "damped"))
+                      mode=fp.get("mode", "damped"), hjb_density=fp.get("hjb_density", "m0"))
     save_macro(path, sol)
     with open(path + ".json", "w") as f:
         json.dump({**json.loads(tag_json), "mfg_code_hash": code_hash}, f, sort_keys=True)

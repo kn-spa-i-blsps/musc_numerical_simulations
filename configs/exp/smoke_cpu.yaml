@@ -1,0 +1,11 @@
+# CPU smoke run: one N = 25 cell, one seed, 40 control steps (0.4 s) on a coarse 1 m grid with 6 FP iterations.
+# Checks that a sweep runs end to end and writes metrics + provenance; the numbers mean nothing physically.
+name: smoke_cpu
+geometry: single_gate
+seeds: [0]
+set:
+  grid_step: 1.0
+  n_steps: 40
+  fp: {damping: 0.1, max_iters: 6, burn_in: 2, tol: 0.001}
+blocks:
+  - {N: [25], arm: [real]}

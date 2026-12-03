@@ -14,3 +14,7 @@ include = ["mfg*", "control*", "compensation*", "env*", "sim*", "analysis*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "bitwise: exact comparison with reference files generated on beast; run there with `pytest -m bitwise`",
+]
+addopts = "-m 'not bitwise'"

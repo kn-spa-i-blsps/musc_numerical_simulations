@@ -12,11 +12,9 @@ An i.i.d. draw from m0 has the right margins but Poisson clumps, and those clump
 same correction fire locally.
 
 Centroidal Voronoi quantization of m*(·, 0) matches the plan and keeps agents spaced. Pairs
-closer than D_COLLISION — only a safety net, the quantizer already sits well above it for the
-densities used here — are projected apart. The floor is the collision diameter only: the CBF
-safe distance is an experiment knob and is not always packable inside the start support, so
-enforcing it here would push agents back off the plan. The CBF still sees neighbour estimates
-and does the separation filtering.
+closer than d_min are projected apart. A direct call defaults d_min to D_COLLISION. The rollout,
+when control.initial_placement is density, passes cbf.d_safe (0.7 m in the base config: the
+distance where the CBF starts acting) and refuses to start if a pair is still short of it.
 """
 from __future__ import annotations
 
@@ -27,6 +25,9 @@ import numpy as np
 from control.params import D_COLLISION
 
 D_MIN_INIT = D_COLLISION
+# The pairwise projection settles a fraction of a millimetre under its floor. A pair shorter
+# than cbf.d_safe by more than this still aborts the rollout.
+FLOOR_SLACK_M = 1e-3
 
 
 def positions_matching_density(key, density, arena, n: int, d_min: float = D_MIN_INIT,
@@ -141,3 +142,50 @@ def _separate(pos, d_min, passes, w_box, h_box):
         return jax.lax.scan(body, pos, pairs)[0], None
 
     return jax.lax.scan(one_pass, pos, None, length=passes)[0]
+
+
+class InitialSeparationError(RuntimeError):
+    """A pair of agents starts closer than cbf.d_safe, so the rollout must not start."""
+
+
+def min_pair_distance(pos) -> float:
+    """Minimum distance between two distinct agents. inf when there is only one."""
+    pos = np.asarray(pos)
+    n = int(pos.shape[0])
+    if n < 2:
+        return float("inf")
+    d = np.linalg.norm(pos[:, None, :] - pos[None, :, :], axis=-1)
+    np.fill_diagonal(d, np.inf)
+    return float(d.min())
+
+
+def project_until(pos, d_min: float, arena, tol: float = FLOOR_SLACK_M, batch: int = 12,
+                  max_passes: int = 168):
+    """Keep projecting pairs apart until they are within `tol` of d_min, or `max_passes` runs out.
+
+    Stops short of rescaling the cloud: a global expansion would walk agents off m*. Callers that
+    still see a pair short by more than `tol` refuse the run.
+    """
+    w_box, h_box = float(arena[0]), float(arena[1])
+    target = float(d_min) - float(tol)
+    done = 0
+    while done < max_passes and min_pair_distance(pos) < target:
+        pos = _separate(pos, float(d_min), batch, w_box, h_box)
+        done += batch
+    return pos
+
+
+def require_initial_separation(pos, d_safe: float, tol: float = FLOOR_SLACK_M) -> float:
+    """Condition for running the rest of the rollout: no pair is short of d_safe by more than tol.
+
+    d_safe is cbf.d_safe, the distance at which the CBF starts acting. The projection settles just
+    under that floor, so `tol` (1 mm) is the slack. Anything shorter raises InitialSeparationError
+    and the rollout does not start. Returns the minimum pair distance.
+    """
+    mn = min_pair_distance(pos)
+    limit = float(d_safe)
+    if mn < limit - float(tol):
+        raise InitialSeparationError(
+            f"initial placement has a pair {mn:.4f} m apart, closer than cbf.d_safe "
+            f"{limit:.4f} m by more than {float(tol) * 1000:.0f} mm; not running the rollout")
+    return mn

@@ -259,22 +259,21 @@ def staleness_and_rel_velocity(history: jnp.ndarray, k_now: int, dt_exec: float,
     """Adaptive CBF margin inputs: (age (N_j,), v_hat (N_i, N_j, 2)). age[j] = time since neighbour j's last TDMA
     broadcast (tdma_age, the schedule perceive() uses); v_hat[i, j] = finite difference of i's last two heard
     relative observations of j over one frame, (rel_now - rel_prev) / T_frame. Called with the SAME key as perceive():
-    the key splits reproduce perceive()'s draws exactly, so rel_now is the m=0 observation every arm uses and rel_prev
-    is cv's previous-frame observation = the m=1 block of the learned window. Read-only: x_hat is unaffected."""
+    with NOISE_HOLD off the key splits reproduce perceive()'s draws exactly; with NOISE_HOLD on, rel_now uses the held
+    draw of frame f0 and rel_prev uses frame f0 - 1 (cv_prev_observation / m=1 of the learned window). Read-only."""
     T_frame = t_frame(N)
     T_frame_steps = max(1, int(round(T_frame / dt_exec)))
-    age = tdma_age(k_now * dt_exec, N)
+    t_sim = k_now * dt_exec
+    age = tdma_age(t_sim, N)
     age_steps = jnp.round(age / dt_exec).astype(jnp.int32)
     k_then = jnp.maximum(k_now - age_steps, 0)
     H_then = history[k_then]
     true_rel_now = H_then[jnp.arange(N), jnp.arange(N)][:, None, :] - H_then
+    f0 = (jnp.floor((t_sim - jnp.arange(N) * T_SLOT) / T_frame).astype(jnp.int32) if NOISE_HOLD else None)
     key, k_now_noise = jax.random.split(key)
-    rel_now = _noisy_rel_vec(jnp.zeros_like(true_rel_now), true_rel_now, k_now_noise)
-    k_prev = jnp.maximum(k_then - T_frame_steps, 0)
-    H_prev = history[k_prev]
-    true_rel_prev = H_prev[jnp.arange(N), jnp.arange(N)][:, None, :] - H_prev
-    key, k_prev_noise = jax.random.split(key)
-    rel_prev = _noisy_rel_vec(jnp.zeros_like(true_rel_prev), true_rel_prev, k_prev_noise)
+    rel_now = (_held_rel_vec(true_rel_now, f0, N) if NOISE_HOLD else
+               _noisy_rel_vec(jnp.zeros_like(true_rel_now), true_rel_now, k_now_noise))
+    rel_prev = cv_prev_observation(history, k_then, T_frame_steps, N, key, f0)
     v_hat = jnp.transpose(rel_now - rel_prev, (1, 0, 2)) / T_frame     # (N_i, N_j, 2)
     return age, v_hat
 
@@ -282,20 +281,24 @@ def staleness_and_rel_velocity(history: jnp.ndarray, k_now: int, dt_exec: float,
 def learned_window_and_pred(history: jnp.ndarray, k_now: int, dt_exec: float, N: int, key: jax.Array,
                             predictor_params: dict) -> tuple[jnp.ndarray, jnp.ndarray]:
     """sigma-CBF inputs: (X_full (N_i,N_j,20), F (N_i,N_j,2)) = the learned window and the frozen predictor's
-    relative-position output, recomputed with perceive()'s exact key splits (same key -> the same m=0..3 draws every
-    arm received). Read-only: x_hat is unaffected. Used for the error model's input whatever arm feeds x_hat."""
+    relative-position output, recomputed with perceive()'s draws (NOISE_HOLD off: same key splits; on: held draws of
+    frames f0 .. f0-(K-1)). Read-only: x_hat is unaffected. Used for the error model's input whatever arm feeds x_hat."""
     positions_now = history[k_now]
     T_frame = t_frame(N)
     T_frame_steps = max(1, int(round(T_frame / dt_exec)))
-    age = tdma_age(k_now * dt_exec, N)
+    t_sim = k_now * dt_exec
+    age = tdma_age(t_sim, N)
     k_then = jnp.maximum(k_now - jnp.round(age / dt_exec).astype(jnp.int32), 0)
     H_then = history[k_then]
     true_rel_now = H_then[jnp.arange(N), jnp.arange(N)][:, None, :] - H_then
+    f0 = (jnp.floor((t_sim - jnp.arange(N) * T_SLOT) / T_frame).astype(jnp.int32) if NOISE_HOLD else None)
     key, k_now_noise = jax.random.split(key)
-    rel_now_ij = jnp.transpose(_noisy_rel_vec(jnp.zeros_like(true_rel_now), true_rel_now, k_now_noise), (1, 0, 2))
+    rel_now = (_held_rel_vec(true_rel_now, f0, N) if NOISE_HOLD else
+               _noisy_rel_vec(jnp.zeros_like(true_rel_now), true_rel_now, k_now_noise))
+    rel_now_ij = jnp.transpose(rel_now, (1, 0, 2))
     X_full, _ = learned_features_dense(history, k_now, dt_exec, N, key, rel_now_ij=rel_now_ij, H_then=H_then,
                                         age=age, k_then=k_then, T_frame=T_frame, T_frame_steps=T_frame_steps,
-                                        positions_now=positions_now)
+                                        positions_now=positions_now, f0=f0)
     return X_full, _mlp_forward(predictor_params, X_full)
 
 
@@ -303,8 +306,8 @@ def neighbour_abs_velocity(history: jnp.ndarray, k_now: int, dt_exec: float, N: 
                            key: jax.Array) -> jnp.ndarray:
     """Closure-gated margin inputs: v_hat (N_i, N_j, 2) = finite difference of i's last two HEARD ABSOLUTE positions
     of j over one frame: ((p_i(k_then_j) + rel_now) - (p_i(k_prev_j) + rel_prev)) / T_frame, i.e. the relative
-    estimator plus i's own (known) displacement between the two broadcast instants. Same key splits as perceive() ->
-    rel_now / rel_prev are the observations every arm already received. Read-only."""
+    estimator plus i's own (known) displacement between the two broadcast instants. Same draws as perceive()
+    (NOISE_HOLD off: key splits; on: held f0 / f0-1 via staleness_and_rel_velocity). Read-only."""
     T_frame = t_frame(N)
     _, v_rel = staleness_and_rel_velocity(history, k_now, dt_exec, N, key)
     T_frame_steps = max(1, int(round(T_frame / dt_exec)))

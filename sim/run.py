@@ -3,6 +3,8 @@
 Per seed, into <out_dir>/:
   traj_seed{s}.npz     full rollout log (true positions every step, estimates, CBF stats, ...) - the raw archive
   metrics_seed{s}.json in-run metrics + outcome metrics (ever_collided, settled, ...) + provenance
+  events_seed{s}.npz   maximal d_safe / d_coll pair episodes (unless log_events: false)
+  events_seed{s}.json   the same as records + coverage checks vs collision_pair_steps
 datagen=True instead saves only the true position history (pos_seed{s}.npz), used to train the predictor.
 
 Arms: real | noise_only | fresh | cv | cvls | smith | learned | split:<mfg arm>/<cbf arm>.
@@ -20,6 +22,7 @@ import numpy as np
 
 from env.base import Grid
 from env.rollout import make_rollout, summarize
+from sim.events import extract_events, events_to_records
 from sim.metrics import outcome_metrics
 from sim.setup import ROOT, build_scenario, get_macro, horizon_for
 
@@ -106,6 +109,15 @@ def run_cell(cfg, arm, seeds, out_dir, weights=None, datagen=False, skip_existin
                                 and abs(out["completeness_T"] - metrics["completeness_final"]) < 1e-9)
         metrics.update(out, seed=seed, arm=arm, N=cfg["N"], wall_seconds=wall,
                        macro_cache=os.path.basename(cache_path), weights=weights, p_loss=p_loss, nu=rcfg["nu"], **g)
+        if cfg.get("log_events", True):
+            ev, ev_sum = extract_events(
+                logs["pos"], logs["pos_final"], dt=float(cfg["dt_exec"]),
+                d_safe=float(rcfg["cbf"]["d_safe"]), t_slot=float(g["t_slot"]),
+                pair_steps=out["collision_pair_steps"])
+            metrics.update(ev_sum)
+            np.savez_compressed(os.path.join(out_dir, f"events_seed{seed}.npz"), events=ev)
+            json.dump({"events": events_to_records(ev), **ev_sum},
+                      open(os.path.join(out_dir, f"events_seed{seed}.json"), "w"), indent=1)
         np.savez_compressed(os.path.join(out_dir, f"traj_seed{seed}.npz"),
                             **{k: np.asarray(v) for k, v in logs.items()},
                             t=series["t"], arrived_frac=series["arrived_frac"],

@@ -1,20 +1,10 @@
-"""Initial positions are a quantization of the MFG plan m*(·, 0), not a uniform fill of the start box.
+"""Initial positions as a quantization of the MFG plan m*(·, 0) (control.initial_placement: density).
 
-The nominal law is the offline plan plus a small online correction:
-
-    u = -grad Phi(t, x) - C_DENS * grad penalty(m_hat - m*)
-
-The correction is the difference between the realized density and the original plan. It stays
-small when that difference averages out, and it is relatively larger at small N and on the
-boundary of the support. A uniform lattice puts too much mass on that boundary (where the
-smoothed m0 tapers), so the correction is systematic at t = 0 and the swarm spreads at once.
-An i.i.d. draw from m0 has the right margins but Poisson clumps, and those clumps make the
-same correction fire locally.
-
-Centroidal Voronoi quantization of m*(·, 0) matches the plan and keeps agents spaced. Pairs
-closer than d_min are projected apart. A direct call defaults d_min to D_COLLISION. The rollout,
-when control.initial_placement is density, passes cbf.d_safe (0.7 m in the base config: the
-distance where the CBF starts acting) and refuses to start if a pair is still short of it.
+Seeds are drawn from m*(·, 0), moved by Lloyd iteration to the mass centres of their Voronoi cells
+(centroidal Voronoi quantization), and pairs closer than d_min are projected apart. A direct call
+defaults d_min to D_COLLISION. The rollout, when control.initial_placement is density, passes
+cbf.d_safe (0.7 m in the base config) and refuses to start if a pair is still short of it.
+The default placement (hex) does not use this module.
 """
 from __future__ import annotations
 
@@ -35,8 +25,8 @@ def positions_matching_density(key, density, arena, n: int, d_min: float = D_MIN
     """Centroidal Voronoi quantization of `density` into `n` points, then a hard-core projection.
 
     Seeds are N distinct nodes drawn without replacement with probability proportional to the
-    density (Gumbel-top-k). Lloyd iteration moves each seed to the centre of mass of its cell,
-    which removes Poisson clumps while preserving the density. `d_min` is only a floor.
+    density (Gumbel-top-k). Lloyd iteration moves each seed to the centre of mass of its cell.
+    `d_min` is only a floor.
 
     density: (nx, nz) on the nodal grid linspace(0, W, nx) x linspace(0, H, nz), the same
     nodes Grid.build uses. Total mass need not equal n; only the shape of the density matters.

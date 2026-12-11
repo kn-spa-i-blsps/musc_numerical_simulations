@@ -1,0 +1,10 @@
+# Initial placement: hex lattice (default) vs quantization of m*(·, 0) (density, refuses to start with a pair inside
+# cbf.d_safe). noise_only arm, held measurement noise. traj_seed*.npz is written for every seed (full rollout log,
+# including m_hat, m_star_at and the excess_relu_mean curve); nothing here turns it off.
+name: initial_placement
+geometry: single_gate
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+set:
+  noise_hold: true
+blocks:
+  - {N: [25, 50, 100], arm: [noise_only], control.initial_placement: [hex, density]}

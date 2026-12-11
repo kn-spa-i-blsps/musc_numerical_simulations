@@ -58,9 +58,9 @@ def _tag(key, v):
 
 
 def load_experiment(path):
-    exp = yaml.safe_load(open(path))
-    base = yaml.safe_load(open(os.path.join(CONFIGS, "base.yaml")))
-    geo = yaml.safe_load(open(os.path.join(CONFIGS, "geometry", exp["geometry"] + ".yaml")))
+    exp = yaml.safe_load(open(path, encoding="utf-8"))
+    base = yaml.safe_load(open(os.path.join(CONFIGS, "base.yaml"), encoding="utf-8"))
+    geo = yaml.safe_load(open(os.path.join(CONFIGS, "geometry", exp["geometry"] + ".yaml"), encoding="utf-8"))
     root = deep_merge(deep_merge(base, geo), exp.get("set"))
     cells = {}
     for block in exp["blocks"]:

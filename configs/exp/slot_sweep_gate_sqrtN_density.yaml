@@ -1,6 +1,6 @@
-# Stronger C1a control: gate_width ∝ sqrt(N) AND matched start spacing (as slot_sweep_density).
+# Stronger C1a control: gate_width ~ sqrt(N) AND matched start spacing (as slot_sweep_density).
 # Removes the two packing confounds that shift onset with N at fixed T_frame:
-#   1) fixed start box -> spacing ∝ N^{-1/2} (slot_sweep: onset 230 / 177 / 155 ms)
+#   1) fixed start box -> spacing ~ N^{-1/2} (slot_sweep: onset 230 / 177 / 155 ms)
 #   2) fixed gate width -> larger N packs harder in the opening
 #
 # gate_width = G0 * sqrt(N / 25) with G0 = 2.309401076758503 (N = 25 = original single_gate gate).

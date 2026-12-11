@@ -50,6 +50,8 @@ def _tag(key, v):
         return str(v).replace(":", "_").replace("/", "-")
     if key == "cbf.d_safe":
         return f"d{float(v):.2f}"
+    if key == "control.initial_placement":
+        return "init" + str(v)
     if key == "t_slot":
         return f"ts{1000 * float(v):.2f}ms"
     if key == "scenario.gate_width":

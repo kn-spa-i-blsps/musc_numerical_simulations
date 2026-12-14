@@ -38,13 +38,22 @@ class MacroCost:
         return jnp.minimum(f, self.f_cap)
 
 
+SINGLE_HJB = "single_hjb"
+HJB_DENSITIES = ("m0",)          # what a single_hjb solve is computed against (fp.hjb_density)
+
+
 def solve_macro(scenario, grid: Grid, cost: MacroCost, *, damping: float, max_iters: int,
                 tol: float, burn_in: int, terminal: str | None = None, nu: float = 0.0,
-                mode: str = "damped") -> dict:
+                mode: str = "damped", hjb_density: str = "m0") -> dict:
     """nu: viscosity of the planner's MFG (0 = first-order, the old solver). The agents get no noise from it.
-    mode: FP scheme, "damped" (Cesaro mean of damped iterates, the default) or "fictitious" (mfg.cesaro).
-    tv_final: TV(t) between the returned m_star and the density of the crowd best-responding to it (one extra
-    density rollout under the final policy), the same measure for both modes."""
+    mode: "damped" (Cesaro mean of damped FP iterates, the default), "fictitious" (mfg.cesaro), or "single_hjb":
+    no fixed point, ONE HJB solve against a given density (hjb_density; "m0" = the initial density held over the
+    whole horizon, as the FP loop starts). For single_hjb, m_star is the density of the crowd following that
+    field (m_br), not the density the HJB was solved against: the online correction in the controller compares
+    the local density with m*, and against a frozen m0 it would be broken. damping, max_iters, tol and burn_in
+    are ignored for single_hjb; hjb_density is ignored for the FP modes.
+    tv_final: TV(t) between the density the final HJB is solved against and the density of the crowd following
+    the resulting field (FP modes: m_star vs BR(m_star); single_hjb: m_against vs m_br)."""
     if nu < 0 or nu * grid.dt / grid.step ** 2 > 0.125:     # explicit diffusion stable to 1/4; keep 2x margin
         raise ValueError(f"nu={nu} outside [0, {0.125 * grid.step ** 2 / grid.dt:.3g}] for this grid")
     v_goal, v_obs = scenario.potentials(grid)
@@ -55,45 +64,52 @@ def solve_macro(scenario, grid: Grid, cost: MacroCost, *, damping: float, max_it
         raise ValueError(f"unknown terminal cost {terminal!r}")
     cp = CostParams(V_goal=v_goal, V_obs=v_obs, W_fn=cost.total, V_terminal=v_term, nu=float(nu))
     t0 = time.time()
-    #m_star, _, diag = solve_equilibrium_cesaro(scenario, cp, grid, damping=damping,
-     #                                          max_iters=max_iters, tol=tol, burn_in=burn_in)
-    #value, policy = solve_hjb(m_star, cp, grid)
-    #m_star_grad = jax.vmap(lambda f: grid_gradient(f, grid.step))(m_star)
-    #return {
-    #    "phi0": value[0], "phi_grad": policy, "m_star": m_star, "m_star_grad": m_star_grad,
-    #    "dt": grid.dt, "step": grid.step,
-    #    "residual_history": np.asarray(diag.residual_history),
-    #    "cesaro_residual_history": np.asarray(diag.cesaro_residual_history),
-    #    "converged_last_iterate": bool(diag.converged),
-    #    "cesaro_converged": bool(diag.cesaro_converged),
-    #    "iters": int(diag.iters), "solve_seconds": time.time() - t0,
-    #    "max_F_at_mstar": float(jnp.max(cost.total(m_star))),
-    #    "nan": bool(jnp.any(jnp.isnan(m_star)) or jnp.any(jnp.isnan(policy))),
-    #}
-    m_star, last_policy, diag = solve_equilibrium_cesaro(scenario,cp, grid, damping=damping, max_iters=max_iters, tol=tol, burn_in=burn_in,
-                                                         mode=mode)
-    del last_policy
-    value, policy = solve_hjb(m_star,cp, grid)
-    phi0=value[0]
-    del value
-    max_F=float(jax.jit(lambda m: jnp.max(cost.total(m)))(m_star))
+    if mode == SINGLE_HJB:
+        if hjb_density not in HJB_DENSITIES:
+            raise ValueError(f"fp hjb_density {hjb_density!r} not in {HJB_DENSITIES}")
+        print(f"[fp] mode={SINGLE_HJB} hjb_density={hjb_density}", flush=True)
+        m0 = scenario.initial_density(grid)
+        m_against = jnp.broadcast_to(m0, (grid.n_steps + 1, grid.nx, grid.nz))   # as the FP loop builds m
+        value, policy = solve_hjb(m_against, cp, grid)
+        phi0 = value[0]
+        del value
+        m_star = _rollout_density(m0, policy, grid, float(nu))                       # m_br
+        tv_final = np.asarray(_tv_per_time(m_star, m_against, grid.step ** 2))
+        del m_against
+        diag = dict(residual_history=np.zeros(0), cesaro_residual_history=np.zeros(0),
+                    tv_history=np.zeros((0, grid.n_steps + 1)), converged_last_iterate=False,
+                    cesaro_converged=False, iters=1)
+    else:
+        m_star, last_policy, fp_diag = solve_equilibrium_cesaro(scenario, cp, grid, damping=damping,
+                                                                max_iters=max_iters, tol=tol, burn_in=burn_in,
+                                                                mode=mode)
+        del last_policy
+        value, policy = solve_hjb(m_star, cp, grid)
+        phi0 = value[0]
+        del value
+        m_br = _rollout_density(scenario.initial_density(grid), policy, grid, float(nu))  # crowd best-responding to m*
+        tv_final = np.asarray(_tv_per_time(m_br, m_star, grid.step ** 2))             # same measure as tv_history
+        del m_br
+        diag = dict(residual_history=np.asarray(fp_diag.residual_history),
+                    cesaro_residual_history=np.asarray(fp_diag.cesaro_residual_history),
+                    tv_history=np.stack(fp_diag.tv_history),    # (iters, n_steps+1): TV(t) of m_k vs BR(m_k)
+                    converged_last_iterate=bool(fp_diag.converged), cesaro_converged=bool(fp_diag.cesaro_converged),
+                    iters=int(fp_diag.iters))
+    max_F = float(jax.jit(lambda m: jnp.max(cost.total(m)))(m_star))
     has_nan = bool(jax.jit(lambda m, p: jnp.isnan(m).any() | jnp.isnan(p).any())(m_star, policy))
-    m_br = _rollout_density(scenario.initial_density(grid), policy, grid, float(nu))   # crowd best-responding to m*
-    tv_final = np.asarray(_tv_per_time(m_br, m_star, grid.step ** 2))                  # same measure as tv_history
-    del m_br
     print(f"[fp] final tv_max={tv_final.max():.3e} tv_mean={tv_final.mean():.3e}", flush=True)
     m_star_grad = jax.vmap(lambda f: grid_gradient(f, grid.step))(m_star)
     return {
         "phi0": phi0, "phi_grad": policy, "m_star": m_star, "m_star_grad": m_star_grad,
         "dt": grid.dt, "step": grid.step,
-        "residual_history": np.asarray(diag.residual_history),
-        "cesaro_residual_history": np.asarray(diag.cesaro_residual_history),
-        "tv_history": np.stack(diag.tv_history),     # (iters, n_steps+1): TV(t) of m_k vs BR(m_k), per iteration
-        "tv_final": tv_final,                        # (n_steps+1,): TV(t) of the returned m_star vs BR(m_star)
+        "residual_history": diag["residual_history"],
+        "cesaro_residual_history": diag["cesaro_residual_history"],
+        "tv_history": diag["tv_history"],
+        "tv_final": tv_final,                        # (n_steps+1,), see docstring
         "fp_mode": mode,
-        "converged_last_iterate": bool(diag.converged),
-        "cesaro_converged": bool(diag.cesaro_converged),
-        "iters": int(diag.iters), "solve_seconds": time.time() - t0,
+        "converged_last_iterate": diag["converged_last_iterate"],
+        "cesaro_converged": diag["cesaro_converged"],
+        "iters": diag["iters"], "solve_seconds": time.time() - t0,
         "max_F_at_mstar": max_F,
         "nan": has_nan,
     }

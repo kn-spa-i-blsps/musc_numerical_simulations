@@ -15,13 +15,33 @@ from control.cbf import CBFParams, cbf_filter, init_warm_start
 from control.law import local_density_and_grad
 from control.macro import nominal_control
 from control.params import D_COLLISION, V_MAX, t_frame
+from env.initial import require_initial_separation
+
+
+def place_initial(scenario, key, placement, d_safe, density=None):
+    """Initial positions for one rollout.
+
+    hex (the default): jittered lattice from N and the start box. The box is sized from the arena,
+    and m* is not an input. density: quantize onto m*(·, 0) with floor d_safe (cbf.d_safe). If a
+    pair is still closer than d_safe, raise and do not run the rest of the rollout.
+    """
+    if placement == "hex":
+        return scenario.initial_positions(key)
+    if placement == "density":
+        if density is None:
+            raise ValueError("initial_placement 'density' needs m*(·, 0)")
+        pos = scenario.initial_positions(key, density, d_min=float(d_safe))
+        require_initial_separation(pos, float(d_safe))
+        return pos
+    raise ValueError(f"initial_placement must be 'hex' or 'density', got {placement!r}")
 
 
 def make_rollout(condition, scenario, cfg, *, predictor_params=None, field_params=None, sigma_params=None):
     """Returns run(key, macro) -> logs; macro = {phi_grad, m_star, m_star_grad} (passed to jit as
     arguments) + python floats dt, step. cfg keys: dt_exec, n_steps, nu, cbf_on, c_w, w_bar, m_bar, c_dens, cbf (dict of CBFParams);
     optional: hold_on_arrival (bool; d_hold = cbf d_safe), log_xhat (bool: log x_hat - own
-    position per ordered pair as float32 (float16 in early runs), the CBF neighbour indices and the hold flag)."""
+    position per ordered pair as float32 (float16 in early runs), the CBF neighbour indices and the hold flag),
+    initial_placement ('hex' default | 'density': intake m*(·, 0), and refuse to start if a pair is closer than cbf.d_safe)."""
     N = scenario.N
     W, H = scenario.arena
     arena_arr = jnp.array([W, H])
@@ -143,10 +163,8 @@ def make_rollout(condition, scenario, cfg, *, predictor_params=None, field_param
             y["held"] = mdiag["held"]
         return (positions_new, history, key, warm), y
 
-    def run_arrays(key, arrays, dt, step):
+    def run_arrays(key, arrays, pos0, dt, step):
         macro = dict(arrays, dt=dt, step=step)
-        key, k0 = jax.random.split(key)
-        pos0 = scenario.initial_positions(k0)
         n_walls = segs.shape[0]
         carry0 = (pos0, jnp.zeros((n_steps, N, 2)), key, init_warm_start(N, prm, n_walls))
         (pos_T, _, _, _), logs = jax.lax.scan(lambda c, k: step_fn(c, k, macro), carry0,
@@ -159,7 +177,13 @@ def make_rollout(condition, scenario, cfg, *, predictor_params=None, field_param
 
     def run(key, macro):
         arrays = {k: macro[k] for k in ("phi_grad", "m_star", "m_star_grad")}
-        return jitted(key, arrays, dt=float(macro["dt"]), step=float(macro["step"]))
+        # Drawn outside the rollout jit so the sampler stays out of that graph.
+        # density intakes m_star[0] (m0 for every fictitious-play iterate). hex does not.
+        placement = cfg.get("initial_placement", "hex")
+        key, k0 = jax.random.split(key)
+        density = macro["m_star"][0] if placement == "density" else None
+        pos0 = place_initial(scenario, k0, placement, float(prm.d_safe), density)
+        return jitted(key, arrays, pos0, dt=float(macro["dt"]), step=float(macro["step"]))
 
     return run
 
@@ -180,6 +204,8 @@ def sigma_logerr(sp, X, F, N):
 
 DSAFE_BIN, DSAFE_NBINS = 0.01, 1001   # realized-d_safe histogram: bins D_COLLISION + 0.01 b, b = 0..1000
                                       # (widened so that closing margins up to ~10 m fit)
+EXCESS_EARLY_S = 2.0                  # mean relu(m_hat - m*) saved from t = 0 over this window, for the
+                                      # hex vs density comparison right after the start
 VCLOSE_BIN, VCLOSE_NBINS = 0.05, 341  # v_closing histogram: bins 0.05 b m/s, b = 0..340 (top bin = clip)
 
 
@@ -225,8 +251,41 @@ def vclosing_stats(logs):
             "v_closing_hist_bin_mps": VCLOSE_BIN}
 
 
+def excess_relu_mean(m_hat, m_star_at):
+    """Mean over agents of relu(m_hat - m_star_at) at each step. Shape (T,).
+
+    Step 0 is the initial placement. This is the one-sided plan deviation the density term sees.
+    """
+    excess = np.maximum(np.asarray(m_hat, np.float64) - np.asarray(m_star_at, np.float64), 0.0)
+    return excess.mean(axis=1)
+
+
+def compare_initial_excess(hex_early, density_early):
+    """Compare mean_i relu(m_hat - m*) just after the start, hex lattice against the density placement.
+
+    Both arguments are `excess_relu_mean_early` (or the full `excess_relu_mean` curves) from two runs
+    of the same cell. Index 0 is the initial condition. hex_minus_density > 0 means the lattice sits
+    further above the plan than the density placement.
+    """
+    h = np.asarray(hex_early, dtype=np.float64).reshape(-1)
+    d = np.asarray(density_early, dtype=np.float64).reshape(-1)
+    n = min(int(h.size), int(d.size))
+    if n == 0:
+        raise ValueError("excess curves are empty")
+    h, d = h[:n], d[:n]
+    delta = h - d
+    return {"n": n, "hex": h, "density": d, "hex_minus_density": delta,
+            "t0_hex": float(h[0]), "t0_density": float(d[0]),
+            "t0_hex_minus_density": float(delta[0])}
+
+
 def summarize(logs, scenario, dt_exec, c_w=1.0):
-    """Per-run metrics from TRUE positions. All numpy."""
+    """Per-run metrics from TRUE positions. All numpy.
+
+    Also writes logs['excess_relu_mean'], the per-step agent-average of relu(m_hat - m_star_at),
+    so the trajectory archive can be compared across initial_placement without recomputing it.
+    The metrics dict keeps the value at step 0 and the first EXCESS_EARLY_S seconds.
+    """
     pos = np.asarray(logs["pos"])                                     # (T,N,2), state at step start
     pos = np.concatenate([pos, np.asarray(logs["pos_final"])[None]], 0)
     g = np.asarray(scenario.goal)
@@ -275,4 +334,13 @@ def summarize(logs, scenario, dt_exec, c_w=1.0):
         "integral_W_true": float(np.sum(np.mean(c_w * np.asarray(logs["rho_true"]) ** 2, 1)) * dt_exec),
         **dsafe_stats(logs),
     }
-    return out, {"t": t, "arrived_frac": frac, "r_goal_dist": r, "first_arrival_idx": first}
+    series = {"t": t, "arrived_frac": frac, "r_goal_dist": r, "first_arrival_idx": first}
+    if "m_hat" in logs and "m_star_at" in logs:
+        ex = excess_relu_mean(logs["m_hat"], logs["m_star_at"])
+        logs["excess_relu_mean"] = ex
+        n_early = min(int(ex.shape[0]), max(1, int(round(EXCESS_EARLY_S / dt_exec))))
+        out["excess_relu_mean_t0"] = float(ex[0])
+        out["excess_relu_mean_early"] = [float(v) for v in ex[:n_early]]
+        out["excess_relu_early_dt_s"] = float(dt_exec)
+        series["excess_relu_mean"] = ex
+    return out, series

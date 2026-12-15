@@ -28,6 +28,9 @@ fp:                       # fictitious play
                           # nu=0 cycles (TV 0.95), 0.05 (0.82), 0.2 (0.10). Enters the MFG cache key.
 control:
   c_dens: 1.0             # weight of the local density-tracking term
+  initial_placement: hex  # hex: lattice from N and the start box (the box comes from the arena); m* is not an
+                          # input. density: quantize onto m*(·, 0) and refuse to run if a pair is closer than
+                          # cbf.d_safe. hex is the default; turn density on for the initial-condition comparison.
   hold_on_arrival: false  # off: hold stops arrivals at the disc edge and blocks the rest (crowding_test, N=100: arrival
                           # median 22.4 s with hold vs 14-15.5 s without). Option kept (+ hold_radius_frac). Not in the cache key.
 cbf:

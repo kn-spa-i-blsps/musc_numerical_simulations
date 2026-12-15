@@ -63,6 +63,8 @@ def prepare(cfg, allow_stale_cache=False, cache_info=None):
                 hold_on_arrival=cfg["control"].get("hold_on_arrival", False),
                 hold_radius_frac=float(cfg["control"].get("hold_radius_frac", 1.0)), log_xhat=cfg.get("log_xhat", False),
                 sigma_weights=cfg.get("sigma_weights"))
+    # hex (default): N and the arena-sized start box. density: intake m*(·, 0). Not part of the MFG cache key.
+    rcfg["initial_placement"] = cfg["control"].get("initial_placement", "hex")
     fields = {k: sol[k] for k in ("phi_grad", "m_star", "m_star_grad")}
     fields.update(dt=sol["dt"], step=sol["step"])
     return sc, sol, rcfg, fields, cache_path
@@ -125,6 +127,7 @@ def run_cell(cfg, arm, seeds, out_dir, weights=None, datagen=False, skip_existin
         metrics.update(out, seed=seed, arm=arm, N=cfg["N"], wall_seconds=wall,
                        macro_cache=os.path.basename(cache_path), weights=weights, p_loss=p_loss, nu=rcfg["nu"], **g,
                        provenance=provenance)
+        metrics["initial_placement"] = rcfg["initial_placement"]
         np.savez_compressed(os.path.join(out_dir, f"traj_seed{seed}.npz"),
                             **{k: np.asarray(v) for k, v in logs.items()},
                             t=series["t"], arrived_frac=series["arrived_frac"],

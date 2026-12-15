@@ -1,6 +1,10 @@
 """Scenarios. A scenario owns the ONE arena used by both the offline MFG solve and the
-rollout): soft macro potentials (V_goal, V_obs), the initial density m0 and matching
-initial agent positions, the goal (point + r_goal), and the hard wall geometry used by the CBF.
+rollout: soft macro potentials (V_goal, V_obs), the initial density m0 and the initial
+agent positions, the goal (point + r_goal), and the hard wall geometry used by the CBF.
+
+Positions default to the jittered hex lattice from N and the start box (the box is sized
+from the arena). control.initial_placement: density quantizes N agents onto m*(·, 0) instead,
+and that rollout does not start if a pair is closer than cbf.d_safe.
 """
 from __future__ import annotations
 
@@ -10,8 +14,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from control.params import arena_for_N, gate_width_for_N, r_goal_for_N, D_STAR
+from control.params import arena_for_N, gate_width_for_N, r_goal_for_N, D_STAR, D_COLLISION
 from env.base import Grid
+from env.initial import FLOOR_SLACK_M, min_pair_distance, positions_matching_density, project_until
 
 WALL_HALF_THICKNESS = 0.05  # m, physical (hard) wall half-thickness seen by the CBF
 
@@ -182,7 +187,24 @@ class SingleGateA:
                * 0.25 * (1 + jnp.tanh((z - z0) / s)) * (1 + jnp.tanh((z1 - z) / s)))
         return ind * (self.N / (jnp.sum(ind) * grid.step ** 2))
 
-    def initial_positions(self, key: jax.Array) -> jnp.ndarray:
+    def initial_positions(self, key: jax.Array, density: jnp.ndarray | None = None,
+                          d_min: float | None = None) -> jnp.ndarray:
+        """With `density` (m*(·, 0)): N agents quantized onto that plan, pairs at least d_min apart.
+
+        Without it: the jittered hex lattice filling the start box. `start_spacing` only changes
+        the box, so this lattice keeps spacing s. d_min defaults to D_COLLISION. The rollout
+        passes m*(·, 0) and cbf.d_safe only when control.initial_placement is density.
+        """
+        if density is None:
+            return self._hex_initial_positions(key)
+        floor = D_COLLISION if d_min is None else float(d_min)
+        pos = positions_matching_density(key, density, self.domain(), self.N, d_min=floor)
+        # cbf.d_safe is wider than the collision floor. Keep projecting; do not rescale the cloud.
+        if min_pair_distance(pos) < floor - FLOOR_SLACK_M:
+            pos = project_until(pos, floor, self.domain())
+        return pos
+
+    def _hex_initial_positions(self, key: jax.Array) -> jnp.ndarray:
         """N agents on a jittered hexagonal lattice filling the start box (min spacing well above
         D_COLLISION, so the CBF safe set holds at t=0). Explicit PRNG key."""
         x0, x1, z0, z1 = self.start_box

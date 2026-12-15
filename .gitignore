@@ -3,4 +3,7 @@ __pycache__/
 *.egg-info/
 .venv/
 test_cuda.py
-analysis/
+# analysis/: only the tracked report is versioned; local ad-hoc tools there stay ignored
+analysis/*
+!analysis/__init__.py
+!analysis/report.py

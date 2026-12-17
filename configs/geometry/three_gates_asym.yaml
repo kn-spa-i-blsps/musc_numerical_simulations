@@ -1,0 +1,29 @@
+# LayoutA "three_gates_asym" on the single_gate arena (see env/scenarios.py LayoutA).
+# Openings, low z -> high z: 3/2, 1/2 and 1 times the reference width 4/sqrt(3) m.
+# Total aperture is three reference gates; the centre holds one sixth of it.
+# Side gates are symmetric about the goal axis and pushed out until the wider opening
+# keeps 0.75 m of wall to the source-chamber corner (clear of that corner's soft penalty).
+# Centres land at z = 5.455806449106274, 9.540718409819245, 13.625630370532217 m.
+#
+# The centre gate is the shortest path from the start-box centre to the goal, and the narrowest.
+# Stream count k(w) = 1 + (w - 0.40) / 0.60: centres stay 0.20 m off each jamb (CBF r_wall)
+# and one rank apart is D_STAR = 0.60 m. At V_NOM = 1 m/s, Q = k / 0.60 agents/s:
+#   low (wide)   w = 3.464 m   k = 6.11   Q = 10.18
+#   centre       w = 1.155 m   k =  2.26   Q =  3.76
+#   high         w = 2.309 m   k =  4.18   Q =  6.97
+# Everyone through the centre drains at 3.76/s; a split proportional to k drains at 20.91/s (5.6x).
+# The side-gate detour from the start-box centre is 1.91 m. A pure shortest-path field still
+# sends about 40% of the start box through the centre, which has 18% of the streams.
+#
+# Stuck agents: the wall segments between gates are still a soft penalty (issue #3, open).
+# Do not evaluate this layout with an MFG solve or a rollout until that wall fix lands.
+# Report the stuck-agent count per run only after that fix. Beast solves and peak GPU
+# memory at N = 100 are out of scope until the T04 viscosity decision.
+scenario:
+  geometry_N: 230
+  goal_gap_mult: 3.0
+  goal_spacing: 1.05
+  goal_clearance: 1.18
+  goal_geometry_spacing: 1.05
+  layout: three_gates_asym
+  gate_widths: [3.4641016151377553, 1.1547005383792517, 2.3094010767585034]

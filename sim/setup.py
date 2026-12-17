@@ -27,7 +27,8 @@ def build_scenario(cfg, N):
               **{k: s.get(k) for k in _SCENARIO_KW})
     n_geom = N if geom_N is None else geom_N
     if s.get("layout") is not None:
-        return LayoutA(n_geom, layout=s["layout"], pillar_side=s.get("pillar_side", 2.0), **kw)
+        return LayoutA(n_geom, layout=s["layout"], pillar_side=s.get("pillar_side", 2.0),
+                       gate_widths=s.get("gate_widths"), **kw)
     return SingleGateA(n_geom, **kw)
 
 

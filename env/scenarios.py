@@ -15,6 +15,13 @@ from env.base import Grid
 
 WALL_HALF_THICKNESS = 0.05  # m, physical (hard) wall half-thickness seen by the CBF
 
+# Reference centred opening (m). three_gates_asym cuts three times this aperture into the wall.
+REF_GATE_WIDTH = 4.0 / math.sqrt(3.0)
+# low z, centre, high z. The centre holds 1/6 of the aperture and is the shortest centroid path.
+THREE_GATES_ASYM_WIDTHS = (1.5 * REF_GATE_WIDTH, 0.5 * REF_GATE_WIDTH, REF_GATE_WIDTH)
+# Side openings stay this far from the source-chamber corner, clear of that corner's soft penalty.
+THREE_GATES_ASYM_EDGE_MARGIN = 0.75
+
 
 class SingleGateA:
     """Vertical wall at x=W0/2 with one centred gate of width GATE_RATIO*W0, (W0, H) = arena_for_N(N).
@@ -229,10 +236,15 @@ class LayoutA(SingleGateA):
       layout="offset_gate": one gate of width gate_width centred at z = z_off + H0/4
       layout="pillar":      the centred gate plus a square pillar (side pillar_side) midway between the wall and the
                             goal disc's near edge, at z = H/2
+      layout="three_gates_asym": three gates. Widths gate_widths, or THREE_GATES_ASYM_WIDTHS
+                            (3/2, 1/2, 1) * REF_GATE_WIDTH from low z to high z. Side gates are
+                            symmetric about the goal axis, set out until the wider side opening keeps
+                            THREE_GATES_ASYM_EDGE_MARGIN to the source-chamber corner. The centre gate
+                            is the shortest start-centroid path and must be strictly the narrowest.
     Hard geometry (CBF) = wall pieces between gates + the pillar's 4 edges; soft V_obs = the wall profile blocked
     outside every gate (product of the per-gate tanh steps) + obs_penalty * exp(-(dist to pillar edge / thickness)^2)."""
 
-    def __init__(self, N, *, layout, pillar_side=2.0, **kw):
+    def __init__(self, N, *, layout, pillar_side=2.0, gate_widths=None, **kw):
         super().__init__(N, **kw)
         H = self.arena[1]
         q1, q3 = self.z_off + self.H0 / 4.0, self.z_off + 3.0 * self.H0 / 4.0   # source-chamber quarter points
@@ -242,6 +254,16 @@ class LayoutA(SingleGateA):
             self.gates = [(q1, self.gate_width)]
         elif layout == "pillar":
             self.gates = [(self.gate_z, self.gate_width)]
+        elif layout == "three_gates_asym":
+            widths = THREE_GATES_ASYM_WIDTHS if gate_widths is None else tuple(float(w) for w in gate_widths)
+            if len(widths) != 3 or any(w <= 0.0 for w in widths):
+                raise ValueError("three_gates_asym needs three positive widths (low z, centre, high z)")
+            if not (widths[1] < widths[0] and widths[1] < widths[2]):
+                raise ValueError("three_gates_asym centre gate must be strictly the narrowest")
+            d = self.H0 / 2.0 - max(widths[0], widths[2]) / 2.0 - THREE_GATES_ASYM_EDGE_MARGIN
+            zc = self.z_off + self.H0 / 2.0
+            self.gates = [(zc - d, widths[0]), (zc, widths[1]), (zc + d, widths[2])]
+            self._require_gates_in_source()
         else:
             raise ValueError(layout)
         self.layout = layout
@@ -250,6 +272,16 @@ class LayoutA(SingleGateA):
             cx = 0.5 * (self.wall_x + self.goal[0] - self.r_goal)
             h = pillar_side / 2.0
             self.pillar = (cx, H / 2.0, h)
+
+    def _require_gates_in_source(self):
+        """Openings stay inside the source chamber and do not overlap."""
+        z_lo, z_hi = self.z_off, self.z_off + self.H0
+        prev = z_lo
+        for gz, w in self.gates:
+            lo, hi = gz - w / 2.0, gz + w / 2.0
+            if lo < prev - 1e-9 or hi > z_hi + 1e-9:
+                raise ValueError(f"three_gates_asym openings do not fit the source chamber: {self.gates}")
+            prev = hi
 
     def _pillar_segments(self):
         if self.pillar is None:

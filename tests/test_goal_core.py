@@ -30,10 +30,11 @@ def test_default_is_unchanged():
 
 
 @pytest.mark.parametrize("cls,extra", [(SingleGateA, {}), (LayoutA, {"layout": "two_gates"}),
-                                       (LayoutA, {"layout": "pillar"})])
+                                       (LayoutA, {"layout": "pillar"}),
+                                       (LayoutA, {"layout": "three_gates_asym"})])
 def test_core_is_flat_and_cone_outside(cls, extra):
     """Inside c*r_goal V_goal is constant; between the core and r_goal it rises with slope w_goal (cone);
-    the tanh hold step outside r_goal is untouched. All three geometries."""
+    the tanh hold step outside r_goal is untouched. Every geometry."""
     c = 0.75
     sc0, sc = cls(230, **KW, **extra), cls(230, goal_core_frac=c, **KW, **extra)
     grid = Grid.build(sc.arena, 0.2, 10.0)

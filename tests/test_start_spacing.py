@@ -58,7 +58,7 @@ def test_reference_N_reproduces_default_box_and_never_enlarges():
     assert SingleGateA(230, n_agents=100, start_spacing=2 * s, **KW).start_box == d.start_box
 
 
-@pytest.mark.parametrize("layout", ["two_gates", "pillar"])
+@pytest.mark.parametrize("layout", ["two_gates", "pillar", "three_gates_asym"])
 def test_layouts_accept_it(layout):
     s = _default_spacing(SingleGateA(230, n_agents=100, **KW))
     sc = LayoutA(230, layout=layout, n_agents=25, start_spacing=s, **KW)

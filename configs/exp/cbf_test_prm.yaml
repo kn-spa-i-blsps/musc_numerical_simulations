@@ -1,0 +1,5 @@
+name: cbf_test_prm
+geometry: single_gate
+seeds: [0,1,2,3,4]
+blocks: 
+- {N: [100], arm: [real], cbf.gamma: [6.0,7.0,8.0,12.0,18.0,20.0], cbf.r_wall: [0.2,0.30,0.25,0.35]}

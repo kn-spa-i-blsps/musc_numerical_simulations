@@ -13,7 +13,7 @@ compensation/  perception + TDMA model and the compensation arms
 sim/           setup (scenario + cached MFG solve), run (one cell), sweep (an experiment file), metrics
 analysis/      report: per-seed metrics -> summary.csv with bootstrap CIs, paired differences
 configs/       base.yaml, geometry/*.yaml, exp/*.yaml
-weights/       predictor_v3.npz (learned arm, pooled over N = 25..200)
+weights/       predictor_v3.npz (default), predictor_v4.npz (single-gate training, issue #17)
 ```
 
 ## Arms
@@ -41,6 +41,54 @@ Guards (both flags are recorded in the run's provenance):
   printed. Use a new experiment name instead of rerunning into the same directory.
 
 CPU smoke run: `JAX_PLATFORMS=cpu python -m sim.sweep configs/exp/smoke_cpu.yaml` (N = 25, 40 steps).
+
+## Train and evaluate the single-gate predictor (#17)
+
+Run from the checkout root. Install the training extra, or use the pinned
+packages in `requirements-ci.txt`. Reuse an existing trajectory directory
+with `--data PATH` on both predictor commands to skip the expensive sweep.
+
+```bash
+python -m pip install -e ".[training]"
+python -m sim.sweep configs/exp/datagen_single_gate.yaml
+python -m sim.train_predictor
+python -m sim.validate_predictor
+```
+
+The trainer adapts [the v3 implementation](https://github.com/kn-spa-i-blsps/MUSC_MFG_PAPER/blob/46765ffd32dd8daef97464d8f9a79526d2cfb954/experiments/overnight_p1_predictor.py)
+to the current controller's real-arm histories. Each of the nine cells
+combines N = 25, 50 or 100 with a TDMA slot of 1, 2 or 4 ms. Frame spacing
+and observation ages use the actual slot in each config. All cells share
+the same seed split. The eight extra seeds extend only the training set.
+
+| Split | Seeds | Trajectories | Samples per trajectory | Total windows |
+|---|---|---:|---:|---:|
+| Train | 100–107, 112–119 | 144 | 100,000 | 14,400,000 |
+| Validation | 108–109 | 18 | 50,000 | 900,000 |
+| Test | 110–111 | 18 | 50,000 | 900,000 |
+
+The 20–128–128–2 ReLU MLP estimates current relative position from four
+broadcasts. Half the draws prefer a neighbour within 3 m when available.
+Input and target statistics use only training windows. Adam uses LR 0.001,
+batch 256 and seed 0. The best validation loss selects the checkpoint with
+a minimum improvement of 1e-6 and patience 20, capped at 200 epochs.
+The export folds normalization into the outer layers and checks prediction
+equivalence. Tensor names match the simulator's existing learned arm.
+
+Training writes the best normalized checkpoint, folded weights, history and
+input SHA-256 manifest to `results/predictor_v4/`. Validation checks the
+manifest, compares v3 and v4 on identical windows and runs the simulator's
+`perceive` on 400 steps per held-out trajectory with paired noise.
+See [reported metrics](weights/v4/README.md) for all nine cells.
+To run a learned-arm sweep with v4, pass `--weights weights/predictor_v4.npz`
+and use a fresh experiment name. V3 remains the default for past experiments.
+
+The recorded run used Windows CPU, Python 3.13.3 and the JAX, NumPy and
+Optax versions in `requirements-ci.txt`. Its histories came from development
+`82576b9` with local CPU memory optimizations (gradients in blocks of 512
+time slices, earlier buffer release and indexing the policy inside the scan).
+The experiment YAML was unchanged. Regenerated archives can differ across
+platforms. The manifest identifies the exact archives used for this run.
 
 ## Bit-identity checks
 The reference files in `tests/data/` were generated on beast. Plain `pytest`, which is what CI and laptops run,

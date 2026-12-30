@@ -106,7 +106,8 @@ def test_cache_code_hash_check(tmp_path):
 
 
 def test_mfg_code_files_cover_the_solver():
-    files = prov.mfg_code_files()
+    from pathlib import Path
+    files = [Path(p).as_posix() for p in prov.mfg_code_files()]
     for f in ("mfg/equilibrium.py", "mfg/cesaro.py", "mfg/hjb.py", "mfg/fictitious_play.py", "mfg/transport.py",
               "env/base.py", "env/scenarios.py", "control/params.py", "control/constants.py"):
         assert f in files

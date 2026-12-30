@@ -9,6 +9,9 @@ description = "Decentralized MFG routing + CBF safety filter for a TDMA-networke
 requires-python = ">=3.10"
 dependencies = ["jax", "jaxlib", "jaxopt", "numpy", "pyyaml", "pytest"]
 
+[project.optional-dependencies]
+training = ["optax>=0.2.5"]
+
 [tool.setuptools.packages.find]
 include = ["mfg*", "control*", "compensation*", "env*", "sim*", "analysis*"]
 

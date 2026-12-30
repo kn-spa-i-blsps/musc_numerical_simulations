@@ -106,7 +106,7 @@ def _noisy_rel_vec(pos_from: jnp.ndarray, pos_to: jnp.ndarray, key: jax.Array) -
 
 def _mlp_forward(predictor_params: dict, X: jnp.ndarray) -> jnp.ndarray:
     """predictor_params: {"W1","b1","W2","b2","W3","b3"} frozen weights
-    2 hidden layers x64 ReLU, shared across neighbour pairs). X: (..., 20) -> (..., 2)."""
+    Two ReLU hidden layers shared across neighbour pairs. X: (..., 20) -> (..., 2)."""
     h1 = jax.nn.relu(X @ predictor_params["W1"] + predictor_params["b1"])
     h2 = jax.nn.relu(h1 @ predictor_params["W2"] + predictor_params["b2"])
     return h2 @ predictor_params["W3"] + predictor_params["b3"]

@@ -4,6 +4,7 @@ Same small problem as tests/test_fp_fictitious.py (N = 20, 1 m grid, 20 s horizo
 """
 import hashlib
 import json
+from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -142,7 +143,7 @@ def _cache_key(cfg, monkeypatch):
     with pytest.raises(StopIteration):
         setup.get_macro(cfg, sc, grid, cache_dir="/nonexistent")
     monkeypatch.undo()
-    return seen["path"].rsplit("/", 1)[1][:-4], sc, grid
+    return Path(seen["path"]).stem, sc, grid
 
 
 def _cfg(**fp):
